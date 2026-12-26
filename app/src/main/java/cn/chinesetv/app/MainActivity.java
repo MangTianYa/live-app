@@ -29,12 +29,11 @@ import java.util.ArrayList;
 import java.util.List;
 
 public final class MainActivity extends Activity {
-    private static final String IPV6_PLAYLIST_URL = "https://live.zbds.top/tv/iptv6.m3u";
-    private static final String IPV4_PLAYLIST_URL = "https://live.zbds.top/tv/iptv4.m3u";
     private static final int SWIPE_DISTANCE_DP = 64;
     private static final int SWIPE_VELOCITY_DP = 200;
     private static final String PLAYER_PREFERENCES = "player_preferences";
     private static final String DISPLAY_MODE_KEY = "display_mode";
+    private static final String PLAYLIST_SOURCE_KEY = "playlist_source";
     private static final String LAST_CHANNEL_URL_KEY = "last_channel_url";
     private static final String LAST_CHANNEL_NAME_KEY = "last_channel_name";
 
@@ -46,11 +45,14 @@ public final class MainActivity extends Activity {
     private ListView channelList;
     private EditText searchView;
     private TextView statusView;
+    private Button sourceButton;
     private Button retryButton;
     private Button displayModeButton;
     private ChannelAdapter adapter;
+    private PlaylistSource selectedSource = PlaylistSource.AUTO;
     private Channel playingChannel;
     private boolean loading;
+    private int loadGeneration;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -64,12 +66,15 @@ public final class MainActivity extends Activity {
         channelList = (ListView) findViewById(R.id.channel_list);
         searchView = (EditText) findViewById(R.id.channel_search);
         statusView = (TextView) findViewById(R.id.status);
+        sourceButton = (Button) findViewById(R.id.source_button);
         retryButton = (Button) findViewById(R.id.retry_button);
         displayModeButton = (Button) findViewById(R.id.display_mode_button);
 
-        int savedDisplayMode = getSharedPreferences(PLAYER_PREFERENCES, MODE_PRIVATE)
-                .getInt(DISPLAY_MODE_KEY, AspectRatioVideoView.MODE_FIT);
+        SharedPreferences preferences = getSharedPreferences(PLAYER_PREFERENCES, MODE_PRIVATE);
+        int savedDisplayMode = preferences.getInt(DISPLAY_MODE_KEY, AspectRatioVideoView.MODE_FIT);
         setDisplayMode(savedDisplayMode);
+        String savedSourceId = preferences.getString(PLAYLIST_SOURCE_KEY, PlaylistSource.ID_AUTO);
+        setSelectedSource(PlaylistSource.findById(savedSourceId));
 
         configureTouchControls();
         adaptLayoutToScreen();
@@ -97,10 +102,16 @@ public final class MainActivity extends Activity {
             public void afterTextChanged(Editable text) {
             }
         });
+        sourceButton.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View view) {
+                showSourceDialog();
+            }
+        });
         retryButton.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View view) {
-                loadChannels();
+                loadChannels(false);
             }
         });
         displayModeButton.setOnClickListener(new View.OnClickListener() {
@@ -129,7 +140,36 @@ public final class MainActivity extends Activity {
             }
         });
 
-        loadChannels();
+        loadChannels(false);
+    }
+
+    private void showSourceDialog() {
+        final String[] labels = PlaylistSource.optionLabels();
+        final int selectedIndex = PlaylistSource.indexOf(selectedSource);
+        new AlertDialog.Builder(this)
+                .setTitle(R.string.source_title)
+                .setSingleChoiceItems(labels, selectedIndex, new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface dialog, int which) {
+                        PlaylistSource chosen = PlaylistSource.ALL_OPTIONS[which];
+                        boolean changed = chosen != selectedSource;
+                        setSelectedSource(chosen);
+                        getSharedPreferences(PLAYER_PREFERENCES, MODE_PRIVATE).edit()
+                                .putString(PLAYLIST_SOURCE_KEY, chosen.id)
+                                .apply();
+                        dialog.dismiss();
+                        if (changed) {
+                            loadChannels(true);
+                        }
+                    }
+                })
+                .setNegativeButton(android.R.string.cancel, null)
+                .show();
+    }
+
+    private void setSelectedSource(PlaylistSource source) {
+        selectedSource = source != null ? source : PlaylistSource.AUTO;
+        sourceButton.setText(getString(R.string.source_button, selectedSource.shortLabel));
     }
 
     private void showDisplayModeDialog() {
@@ -231,42 +271,44 @@ public final class MainActivity extends Activity {
         adaptLayoutToScreen();
     }
 
-    private void loadChannels() {
-        if (loading) {
+    private void loadChannels(boolean force) {
+        if (!force && loading) {
             return;
         }
         loading = true;
+        final int generation = ++loadGeneration;
+        final PlaylistSource requestedSource = selectedSource;
         retryButton.setEnabled(false);
-        statusView.setText(R.string.loading);
+        statusView.setText(requestedSource.isAuto()
+                ? getString(R.string.loading)
+                : getString(R.string.loading_source, requestedSource.label));
 
-        new AsyncTask<Void, Void, List<Channel>>() {
-            private boolean failed;
-
+        new AsyncTask<Void, Void, M3uLoader.LoadResult>() {
             @Override
-            protected List<Channel> doInBackground(Void... ignored) {
-                try {
-                    return M3uLoader.load(IPV4_PLAYLIST_URL);
-                } catch (Exception ipv4Error) {
-                    try {
-                        return M3uLoader.load(IPV6_PLAYLIST_URL);
-                    } catch (Exception ipv6Error) {
-                        failed = true;
-                        return M3uLoader.fallbackChannels();
-                    }
-                }
+            protected M3uLoader.LoadResult doInBackground(Void... ignored) {
+                return M3uLoader.loadSelected(requestedSource);
             }
 
             @Override
-            protected void onPostExecute(List<Channel> loadedChannels) {
-                if (isFinishing()) {
+            protected void onPostExecute(M3uLoader.LoadResult result) {
+                if (isFinishing() || generation != loadGeneration) {
                     return;
                 }
                 loading = false;
                 retryButton.setEnabled(true);
                 allChannels.clear();
-                allChannels.addAll(loadedChannels);
+                allChannels.addAll(result.channels);
                 filterChannels(searchView.getText().toString());
-                statusView.setText(failed ? R.string.load_failed : R.string.channels);
+                if (result.fallbackUsed) {
+                    statusView.setText(requestedSource.isAuto()
+                            ? getString(R.string.load_failed)
+                            : getString(R.string.source_load_failed, requestedSource.label));
+                } else {
+                    statusView.setText(getString(
+                            R.string.source_loaded,
+                            result.activeSource.label,
+                            allChannels.size()));
+                }
                 int savedChannelPosition = findSavedChannelPosition();
                 if (savedChannelPosition >= 0) {
                     playChannel(savedChannelPosition);
@@ -275,7 +317,7 @@ public final class MainActivity extends Activity {
                     channelList.requestFocus();
                 }
             }
-        }.execute();
+        }.executeOnExecutor(AsyncTask.THREAD_POOL_EXECUTOR);
     }
 
     private void playChannel(int position) {

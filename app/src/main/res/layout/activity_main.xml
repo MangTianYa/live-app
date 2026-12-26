@@ -22,14 +22,41 @@
         android:padding="@dimen/panel_padding"
         android:background="@color/panel">
 
-        <TextView
+        <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:text="@string/channels"
-            android:textColor="@color/text_primary"
-            android:textSize="@dimen/panel_title_text_size"
-            android:textStyle="bold"
-            android:paddingBottom="@dimen/panel_title_spacing" />
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingBottom="@dimen/panel_title_spacing">
+
+            <TextView
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:text="@string/channels"
+                android:textColor="@color/text_primary"
+                android:textSize="@dimen/panel_title_text_size"
+                android:textStyle="bold" />
+
+            <Button
+                android:id="@+id/source_button"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:minHeight="0dp"
+                android:minWidth="0dp"
+                android:background="@drawable/button_background"
+                android:ellipsize="end"
+                android:focusable="true"
+                android:maxLines="1"
+                android:paddingLeft="@dimen/control_horizontal_padding"
+                android:paddingTop="4dp"
+                android:paddingRight="@dimen/control_horizontal_padding"
+                android:paddingBottom="4dp"
+                android:singleLine="true"
+                android:text="@string/source_default"
+                android:textColor="@color/text_primary"
+                android:textSize="@dimen/control_text_size" />
+        </LinearLayout>
 
         <EditText
             android:id="@+id/channel_search"
