@@ -29,10 +29,9 @@
 
 APK 输出到 `app\build\outputs\apk\debug\app-debug.apk`。
 
-## 自动构建
+## 自动构建与发布
 
-- `Build APK`：推送到 `main` 或手动运行时构建 Debug APK，并上传为 Actions artifact。
-- `Release APK`：手动运行时构建签名 Release APK，并发布到 GitHub Releases；标签留空时使用应用版本号。
+- `构建并发布 Release`（`.github/workflows/release.yml`）：推送到 `main` 分支或手动运行时，自动使用仓库签名密钥编译 Release APK，生成详细的中文更新日志（结合 `CHANGELOG.md`、提交记录、文件变更统计及 SHA-256 校验值），并自动创建或更新对应的 GitHub Release。
 
 ## 说明
 
