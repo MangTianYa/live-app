@@ -48,6 +48,9 @@
     <string name="update_download_failed">安装包下载失败，可重试或改用浏览器下载</string>
     <string name="update_install_failed_title">无法自动拉起安装</string>
     <string name="update_install_failed_message">请允许本应用安装未知来源应用，或点击下方「浏览器下载」手动安装。</string>
+    <string name="update_permission_title">需要安装应用权限</string>
+    <string name="update_permission_message">请先在系统设置中允许「华语电视」安装未知来源应用，授权返回后将自动继续安装更新。</string>
+    <string name="update_permission_grant">前往授权</string>
     <string name="update_browser_failed">未找到可用浏览器，请前往 GitHub Releases 下载安装包</string>
     <string name="playing">正在播放：%1$s</string>
     <string name="playing_with_resolution">正在播放：%1$s（%2$d×%3$d）</string>

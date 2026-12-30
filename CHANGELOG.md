@@ -1,5 +1,14 @@
 # 更新日志
 
+## v1.3.18 - 2026-12-30
+
+### 应用内更新安装修复（重点修复 Android 4.0 安装包解析失败）
+- **修复 Android 4.0–4.3 跳转安装报「安装包解析失败」**：
+  - 在 `AndroidManifest.xml` 中补充仅作用于 Android 4.0–4.3（`maxSdkVersion="18"`）的外部存储读写权限，避免 `getExternalCacheDir()` 在 Android 4.0 电视上返回 `null` 或不可写而回退到私有目录。
+  - 回退至内部缓存目录时，自动为目录链与 APK 文件赋予系统安装程序可读权限（`setExecutable` / `setReadable` + `chmod 644`），解决 Android 4.0–6.0 `file://` 安装报权限拒绝导致的解析失败。
+- **加强安装包完整性与可解析性校验**：下载完成后严格校验 `Content-Length` 完整字节数、`ZipFile` 结构（含 `AndroidManifest.xml` 与 `classes.dex`）以及系统 `PackageManager.getPackageArchiveInfo` 预解析，拦截半截/损坏包并自动切换下一镜像重试。
+- **兼顾 Android 7.0–15 安装兼容性**：`ApkFileProvider` 新增 `openAssetFile` 返回精确文件长度与 `_data` 列支持，安装 `Intent` 补充 `ClipData` 与显式 `grantUriPermission`，并在 Android 8.0+ 引导授权未知来源安装；启动清理改为仅清理 10 分钟以上旧包，避免安装期间误删。
+
 ## v1.3.17 - 2026-12-30
 
 ### 频道清理

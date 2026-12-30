@@ -1,10 +1,14 @@
 package cn.chinesetv.app;
 
+import android.content.ClipData;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageInfo;
+import android.content.pm.PackageManager;
+import android.content.pm.ResolveInfo;
 import android.net.Uri;
 import android.os.Build;
+import android.provider.Settings;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -16,9 +20,11 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
+import java.util.List;
 import java.util.Locale;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import java.util.zip.ZipFile;
 
 final class AppUpdater {
     private static final int CONNECT_TIMEOUT_MS = 8000;
@@ -206,7 +212,11 @@ final class AppUpdater {
             throw new IOException("Missing APK download URL");
         }
         File targetFile = ApkFileProvider.getUpdateApkFile(context);
-        File tempFile = new File(targetFile.getParentFile(), ApkFileProvider.UPDATE_FILE_NAME + ".tmp");
+        File parentDir = targetFile.getParentFile();
+        if (parentDir != null && !parentDir.exists()) {
+            parentDir.mkdirs();
+        }
+        File tempFile = new File(parentDir, ApkFileProvider.UPDATE_FILE_NAME + ".tmp");
 
         IOException lastError = null;
         for (String prefix : DOWNLOAD_PROXIES) {
@@ -215,7 +225,7 @@ final class AppUpdater {
                     : info.apkUrl;
             try {
                 downloadToFile(candidateUrl, tempFile, info.apkSizeBytes, listener);
-                if (!isValidApkFile(tempFile)) {
+                if (!isValidApkFile(context, tempFile, info.apkSizeBytes)) {
                     tempFile.delete();
                     throw new IOException("Downloaded file is not a valid APK");
                 }
@@ -225,6 +235,7 @@ final class AppUpdater {
                 if (!tempFile.renameTo(targetFile)) {
                     throw new IOException("Failed to finalize downloaded APK");
                 }
+                ensureReadableForLegacyInstaller(targetFile);
                 return targetFile;
             } catch (IOException e) {
                 lastError = e;
@@ -243,10 +254,8 @@ final class AppUpdater {
         InputStream input = null;
         FileOutputStream output = null;
         try {
-            long total = connection.getContentLength();
-            if (total <= 0 && expectedSize > 0) {
-                total = expectedSize;
-            }
+            long contentLength = connection.getContentLength();
+            long total = contentLength > 0 ? contentLength : expectedSize;
             input = connection.getInputStream();
             output = new FileOutputStream(outputFile);
             byte[] buffer = new byte[8192];
@@ -265,6 +274,12 @@ final class AppUpdater {
                 }
             }
             output.flush();
+            if (contentLength > 0 && downloaded != contentLength) {
+                throw new IOException("Incomplete APK download: " + downloaded + "/" + contentLength);
+            }
+            if (expectedSize > 0 && downloaded < expectedSize) {
+                throw new IOException("Truncated APK download: " + downloaded + "/" + expectedSize);
+            }
         } finally {
             if (output != null) {
                 try {
@@ -282,43 +297,121 @@ final class AppUpdater {
         }
     }
 
-    private static boolean isValidApkFile(File file) {
-        if (file == null || !file.exists() || file.length() < 1024) {
+    private static boolean isValidApkFile(Context context, File file, long expectedSize) {
+        if (file == null || !file.exists() || file.length() < 4096L) {
             return false;
         }
-        InputStream input = null;
+        if (expectedSize > 0 && file.length() != expectedSize) {
+            return false;
+        }
+        ZipFile zipFile = null;
         try {
-            input = new java.io.FileInputStream(file);
-            int b0 = input.read();
-            int b1 = input.read();
-            return b0 == 0x50 && b1 == 0x4B; // ZIP / APK magic header "PK"
+            zipFile = new ZipFile(file);
+            if (zipFile.getEntry("AndroidManifest.xml") == null
+                    || zipFile.getEntry("classes.dex") == null) {
+                return false;
+            }
         } catch (IOException e) {
             return false;
         } finally {
-            if (input != null) {
+            if (zipFile != null) {
                 try {
-                    input.close();
+                    zipFile.close();
                 } catch (IOException ignored) {
                 }
             }
         }
+        if (context != null) {
+            try {
+                PackageInfo archiveInfo = context.getPackageManager()
+                        .getPackageArchiveInfo(file.getAbsolutePath(), 0);
+                if (archiveInfo == null
+                        || !context.getPackageName().equals(archiveInfo.packageName)) {
+                    return false;
+                }
+            } catch (Exception ignored) {
+                return false;
+            }
+        }
+        return true;
     }
 
-    static void cleanupApkFiles(Context context) {
-        if (context == null) {
+    private static void ensureReadableForLegacyInstaller(File apkFile) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N || apkFile == null) {
             return;
         }
         try {
-            File targetFile = ApkFileProvider.getUpdateApkFile(context);
-            if (targetFile.exists()) {
+            File parent = apkFile.getParentFile();
+            if (parent != null) {
+                File grandParent = parent.getParentFile();
+                if (grandParent != null) {
+                    grandParent.setExecutable(true, false);
+                }
+                parent.setExecutable(true, false);
+                parent.setReadable(true, false);
+            }
+            apkFile.setReadable(true, false);
+            try {
+                Process process = Runtime.getRuntime().exec(
+                        new String[] { "chmod", "644", apkFile.getAbsolutePath() });
+                process.waitFor();
+            } catch (Exception ignored) {
+                // File.setReadable already attempted.
+            }
+        } catch (Exception ignored) {
+            // Best-effort permission setup for Android 4.0-6.0 file:// installer URIs.
+        }
+    }
+
+    static boolean canInstallPackages(Context context) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
+            return true;
+        }
+        try {
+            return context.getPackageManager().canRequestPackageInstalls();
+        } catch (Exception ignored) {
+            return true;
+        }
+    }
+
+    static Intent buildUnknownAppSourcesIntent(Context context) {
+        return new Intent(
+                Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                Uri.parse("package:" + context.getPackageName()));
+    }
+
+    static void cleanupApkFiles(Context context) {
+        cleanupApkFiles(context, 0L);
+    }
+
+    static void cleanupStaleApkFiles(Context context) {
+        // Avoid deleting a freshly downloaded APK if MainActivity recreates while installer is open.
+        cleanupApkFiles(context, 10L * 60L * 1000L);
+    }
+
+    private static void cleanupApkFiles(Context context, long minAgeMs) {
+        if (context == null) {
+            return;
+        }
+        cleanupDirApkFiles(context.getExternalCacheDir(), minAgeMs);
+        cleanupDirApkFiles(context.getCacheDir(), minAgeMs);
+    }
+
+    private static void cleanupDirApkFiles(File dir, long minAgeMs) {
+        if (dir == null) {
+            return;
+        }
+        try {
+            long now = System.currentTimeMillis();
+            File targetFile = new File(dir, ApkFileProvider.UPDATE_FILE_NAME);
+            if (targetFile.exists()
+                    && (minAgeMs <= 0L || now - targetFile.lastModified() >= minAgeMs)) {
                 targetFile.delete();
             }
-            File parent = targetFile.getParentFile();
-            if (parent != null) {
-                File tempFile = new File(parent, ApkFileProvider.UPDATE_FILE_NAME + ".tmp");
-                if (tempFile.exists()) {
-                    tempFile.delete();
-                }
+            File tempFile = new File(dir, ApkFileProvider.UPDATE_FILE_NAME + ".tmp");
+            if (tempFile.exists()
+                    && (minAgeMs <= 0L || now - tempFile.lastModified() >= minAgeMs)) {
+                tempFile.delete();
             }
         } catch (Exception ignored) {
             // Best-effort cache cleanup.
@@ -326,17 +419,39 @@ final class AppUpdater {
     }
 
     static Intent buildInstallIntent(Context context, File apkFile) {
-        Uri apkUri;
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-            apkUri = ApkFileProvider.getUpdateApkUri();
-        } else {
-            apkUri = Uri.fromFile(apkFile);
-        }
         Intent intent = new Intent(Intent.ACTION_VIEW);
-        intent.setDataAndType(apkUri, "application/vnd.android.package-archive");
         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-        intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+            Uri apkUri = ApkFileProvider.getUpdateApkUri();
+            intent.setDataAndType(apkUri, "application/vnd.android.package-archive");
+            intent.setClipData(ClipData.newRawUri("", apkUri));
+            intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            grantInstallUriPermissions(context, intent, apkUri);
+        } else {
+            ensureReadableForLegacyInstaller(apkFile);
+            intent.setDataAndType(Uri.fromFile(apkFile), "application/vnd.android.package-archive");
+        }
         return intent;
+    }
+
+    private static void grantInstallUriPermissions(Context context, Intent intent, Uri apkUri) {
+        try {
+            List<ResolveInfo> resolved = context.getPackageManager()
+                    .queryIntentActivities(intent, PackageManager.MATCH_DEFAULT_ONLY);
+            if (resolved != null) {
+                for (ResolveInfo info : resolved) {
+                    if (info != null && info.activityInfo != null
+                            && info.activityInfo.packageName != null) {
+                        context.grantUriPermission(
+                                info.activityInfo.packageName,
+                                apkUri,
+                                Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                    }
+                }
+            }
+        } catch (Exception ignored) {
+            // FLAG_GRANT_READ_URI_PERMISSION + ClipData still apply.
+        }
     }
 
     static int compareVersions(String left, String right) {

@@ -3,6 +3,7 @@ package cn.chinesetv.app;
 import android.content.ContentProvider;
 import android.content.ContentValues;
 import android.content.Context;
+import android.content.res.AssetFileDescriptor;
 import android.database.Cursor;
 import android.database.MatrixCursor;
 import android.net.Uri;
@@ -16,13 +17,28 @@ public final class ApkFileProvider extends ContentProvider {
     static final String AUTHORITY = "cn.chinesetv.app.apkprovider";
     static final String UPDATE_FILE_NAME = "chinesetv-update.apk";
     private static final String APK_MIME_TYPE = "application/vnd.android.package-archive";
+    private static final String DATA_COLUMN = "_data";
 
     static File getUpdateApkFile(Context context) {
-        File dir = context.getExternalCacheDir();
-        if (dir == null) {
-            dir = context.getCacheDir();
+        File extDir = context.getExternalCacheDir();
+        if (isWritableDirectory(extDir)) {
+            return new File(extDir, UPDATE_FILE_NAME);
         }
-        return new File(dir, UPDATE_FILE_NAME);
+        File internalDir = context.getCacheDir();
+        if (internalDir != null && !internalDir.exists()) {
+            internalDir.mkdirs();
+        }
+        return new File(internalDir, UPDATE_FILE_NAME);
+    }
+
+    private static boolean isWritableDirectory(File dir) {
+        if (dir == null) {
+            return false;
+        }
+        if (!dir.exists() && !dir.mkdirs()) {
+            return false;
+        }
+        return dir.isDirectory() && dir.canWrite();
     }
 
     static Uri getUpdateApkUri() {
@@ -57,6 +73,8 @@ public final class ApkFileProvider extends ContentProvider {
                 row[i] = UPDATE_FILE_NAME;
             } else if (OpenableColumns.SIZE.equals(cols[i])) {
                 row[i] = file.exists() ? file.length() : 0L;
+            } else if (DATA_COLUMN.equals(cols[i])) {
+                row[i] = file.getAbsolutePath();
             }
         }
         cursor.addRow(row);
@@ -65,18 +83,31 @@ public final class ApkFileProvider extends ContentProvider {
 
     @Override
     public ParcelFileDescriptor openFile(Uri uri, String mode) throws FileNotFoundException {
+        File file = resolveAuthorizedApkFile(uri);
+        return ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY);
+    }
+
+    @Override
+    public AssetFileDescriptor openAssetFile(Uri uri, String mode) throws FileNotFoundException {
+        File file = resolveAuthorizedApkFile(uri);
+        ParcelFileDescriptor pfd = ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY);
+        return new AssetFileDescriptor(pfd, 0L, file.length());
+    }
+
+    private File resolveAuthorizedApkFile(Uri uri) throws FileNotFoundException {
         Context context = getContext();
         if (context == null) {
             throw new FileNotFoundException("Context unavailable");
         }
-        if (uri == null || !("/" + UPDATE_FILE_NAME).equals(uri.getPath())) {
+        String path = uri != null ? uri.getPath() : null;
+        if (path == null || !("/" + UPDATE_FILE_NAME).equals(path)) {
             throw new FileNotFoundException("Unsupported URI: " + uri);
         }
         File file = getUpdateApkFile(context);
-        if (!file.exists()) {
+        if (!file.exists() || file.length() <= 0L) {
             throw new FileNotFoundException("Update APK not found");
         }
-        return ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY);
+        return file;
     }
 
     @Override

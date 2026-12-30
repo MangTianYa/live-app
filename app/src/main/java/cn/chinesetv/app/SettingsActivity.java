@@ -19,6 +19,7 @@ public final class SettingsActivity extends Activity {
     static final String EXTRA_SOURCE_CHANGED = "source_changed";
     static final String EXTRA_DISPLAY_MODE_CHANGED = "display_mode_changed";
     static final String EXTRA_QUALITY_CHANGED = "quality_changed";
+    private static final int REQUEST_UNKNOWN_APP_SOURCES = 2001;
 
     private TextView versionBadgeView;
     private TextView sourceValueView;
@@ -40,6 +41,8 @@ public final class SettingsActivity extends Activity {
     private boolean checkingUpdate;
     private boolean downloadingUpdate;
     private AppUpdater.ReleaseInfo latestRelease;
+    private File pendingInstallApk;
+    private AppUpdater.ReleaseInfo pendingInstallRelease;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -337,7 +340,33 @@ public final class SettingsActivity extends Activity {
         }.executeOnExecutor(AsyncTask.THREAD_POOL_EXECUTOR);
     }
 
-    private void launchInstaller(File apkFile, final AppUpdater.ReleaseInfo info) {
+    private void launchInstaller(final File apkFile, final AppUpdater.ReleaseInfo info) {
+        if (!AppUpdater.canInstallPackages(this)) {
+            pendingInstallApk = apkFile;
+            pendingInstallRelease = info;
+            new AlertDialog.Builder(this)
+                    .setTitle(R.string.update_permission_title)
+                    .setMessage(R.string.update_permission_message)
+                    .setPositiveButton(R.string.update_permission_grant, new DialogInterface.OnClickListener() {
+                        @Override
+                        public void onClick(DialogInterface dialog, int which) {
+                            try {
+                                startActivityForResult(
+                                        AppUpdater.buildUnknownAppSourcesIntent(SettingsActivity.this),
+                                        REQUEST_UNKNOWN_APP_SOURCES);
+                            } catch (Exception e) {
+                                startInstallerActivity(apkFile, info);
+                            }
+                        }
+                    })
+                    .setNegativeButton(android.R.string.cancel, null)
+                    .show();
+            return;
+        }
+        startInstallerActivity(apkFile, info);
+    }
+
+    private void startInstallerActivity(File apkFile, final AppUpdater.ReleaseInfo info) {
         try {
             startActivity(AppUpdater.buildInstallIntent(this, apkFile));
         } catch (Exception e) {
@@ -352,6 +381,23 @@ public final class SettingsActivity extends Activity {
                     })
                     .setNegativeButton(android.R.string.cancel, null)
                     .show();
+        }
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == REQUEST_UNKNOWN_APP_SOURCES
+                && pendingInstallApk != null
+                && pendingInstallApk.exists()
+                && pendingInstallRelease != null) {
+            File apk = pendingInstallApk;
+            AppUpdater.ReleaseInfo info = pendingInstallRelease;
+            pendingInstallApk = null;
+            pendingInstallRelease = null;
+            if (AppUpdater.canInstallPackages(this)) {
+                startInstallerActivity(apk, info);
+            }
         }
     }
 

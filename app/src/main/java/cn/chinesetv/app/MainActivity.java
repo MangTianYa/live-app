@@ -137,7 +137,7 @@ public final class MainActivity extends Activity {
         super.onCreate(savedInstanceState);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         setContentView(R.layout.activity_main);
-        AppUpdater.cleanupApkFiles(this);
+        AppUpdater.cleanupStaleApkFiles(this);
 
         videoView = (AspectRatioVideoView) findViewById(R.id.video);
         channelPanel = findViewById(R.id.channel_panel);
