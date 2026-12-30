@@ -8,7 +8,10 @@ import android.content.res.Configuration;
 import android.media.MediaPlayer;
 import android.net.Uri;
 import android.os.AsyncTask;
+import android.os.Build;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.text.Editable;
 import android.text.TextWatcher;
 import android.util.DisplayMetrics;
@@ -18,6 +21,7 @@ import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowManager;
+import android.view.inputmethod.InputMethodManager;
 import android.widget.AdapterView;
 import android.widget.Button;
 import android.widget.EditText;
@@ -27,10 +31,12 @@ import android.widget.TextView;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 
 public final class MainActivity extends Activity {
     private static final int SWIPE_DISTANCE_DP = 64;
     private static final int SWIPE_VELOCITY_DP = 200;
+    private static final long INFO_BAR_AUTO_HIDE_MS = 4000L;
     private static final String PLAYER_PREFERENCES = "player_preferences";
     private static final String DISPLAY_MODE_KEY = "display_mode";
     private static final String PLAYLIST_SOURCE_KEY = "playlist_source";
@@ -39,6 +45,17 @@ public final class MainActivity extends Activity {
 
     private final List<Channel> allChannels = new ArrayList<Channel>();
     private final List<Channel> visibleChannels = new ArrayList<Channel>();
+    private final Handler uiHandler = new Handler(Looper.getMainLooper());
+    private final Runnable hideInfoBarRunnable = new Runnable() {
+        @Override
+        public void run() {
+            if (channelPanel != null && channelPanel.getVisibility() != View.VISIBLE
+                    && infoBar != null) {
+                infoBar.setVisibility(View.GONE);
+            }
+        }
+    };
+
     private AspectRatioVideoView videoView;
     private View channelPanel;
     private View infoBar;
@@ -53,6 +70,7 @@ public final class MainActivity extends Activity {
     private Channel playingChannel;
     private boolean loading;
     private int loadGeneration;
+    private int playGeneration;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -129,13 +147,17 @@ public final class MainActivity extends Activity {
                 if (playingChannel != null) {
                     statusView.setText(getString(R.string.playing, playingChannel.name));
                 }
+                scheduleInfoBarAutoHide();
             }
         });
         videoView.setOnErrorListener(new MediaPlayer.OnErrorListener() {
             @Override
             public boolean onError(MediaPlayer mediaPlayer, int what, int extra) {
+                if (playingChannel != null && playingChannel.isMiguDirect()) {
+                    MiguLiveLoader.invalidateCache(playingChannel.miguPid);
+                }
                 statusView.setText(R.string.play_failed);
-                infoBar.setVisibility(View.VISIBLE);
+                showInfoBar(false);
                 return true;
             }
         });
@@ -279,6 +301,7 @@ public final class MainActivity extends Activity {
         final int generation = ++loadGeneration;
         final PlaylistSource requestedSource = selectedSource;
         retryButton.setEnabled(false);
+        showInfoBar(false);
         statusView.setText(requestedSource.isAuto()
                 ? getString(R.string.loading)
                 : getString(R.string.loading_source, requestedSource.label));
@@ -324,19 +347,62 @@ public final class MainActivity extends Activity {
         if (position < 0 || position >= visibleChannels.size()) {
             return;
         }
-        playingChannel = visibleChannels.get(position);
+        final Channel channel = visibleChannels.get(position);
+        playingChannel = channel;
+        final int generation = ++playGeneration;
+
         getSharedPreferences(PLAYER_PREFERENCES, MODE_PRIVATE).edit()
-                .putString(LAST_CHANNEL_URL_KEY, playingChannel.url)
-                .putString(LAST_CHANNEL_NAME_KEY, playingChannel.name)
+                .putString(LAST_CHANNEL_URL_KEY, channel.url)
+                .putString(LAST_CHANNEL_NAME_KEY, channel.name)
                 .apply();
-        adapter.setPlayingChannel(playingChannel);
+        adapter.setPlayingChannel(channel);
         channelList.setItemChecked(position, true);
         channelList.setSelection(position);
-        statusView.setText(getString(R.string.playing, playingChannel.name));
-        infoBar.setVisibility(View.VISIBLE);
+        showInfoBar(false);
         videoView.stopPlayback();
-        videoView.setVideoURI(Uri.parse(playingChannel.url));
-        videoView.requestFocus();
+
+        if (channel.isMiguDirect()) {
+            statusView.setText(getString(R.string.resolving_channel, channel.name));
+            new AsyncTask<Void, Void, String>() {
+                @Override
+                protected String doInBackground(Void... ignored) {
+                    try {
+                        return MiguLiveLoader.resolvePlayUrl(channel.miguPid);
+                    } catch (Exception ignoredError) {
+                        return null;
+                    }
+                }
+
+                @Override
+                protected void onPostExecute(String resolvedUrl) {
+                    if (isFinishing() || generation != playGeneration) {
+                        return;
+                    }
+                    if (resolvedUrl == null || resolvedUrl.length() == 0) {
+                        statusView.setText(R.string.play_failed);
+                        showInfoBar(false);
+                        return;
+                    }
+                    statusView.setText(getString(R.string.playing, channel.name));
+                    startVideoPlayback(resolvedUrl, channel.buildHeaders());
+                }
+            }.executeOnExecutor(AsyncTask.THREAD_POOL_EXECUTOR);
+        } else {
+            statusView.setText(getString(R.string.playing, channel.name));
+            startVideoPlayback(channel.url, channel.buildHeaders());
+        }
+    }
+
+    private void startVideoPlayback(String playUrl, Map<String, String> headers) {
+        Uri uri = Uri.parse(playUrl);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP && headers != null) {
+            videoView.setVideoURI(uri, headers);
+        } else {
+            videoView.setVideoURI(uri);
+        }
+        if (channelPanel.getVisibility() != View.VISIBLE) {
+            videoView.requestFocus();
+        }
         videoView.start();
     }
 
@@ -397,13 +463,39 @@ public final class MainActivity extends Activity {
         channelPanel.setVisibility(show ? View.VISIBLE : View.GONE);
         updateInfoBarMargin(show);
         if (show) {
-            infoBar.setVisibility(View.VISIBLE);
+            showInfoBar(false);
             int playingPosition = visibleChannels.indexOf(playingChannel);
             int selection = playingPosition >= 0 ? playingPosition : 0;
-            channelList.setSelection(selection);
+            if (!visibleChannels.isEmpty()) {
+                channelList.setSelection(selection);
+            }
             channelList.requestFocus();
         } else {
+            hideSoftKeyboard();
             videoView.requestFocus();
+            scheduleInfoBarAutoHide();
+        }
+    }
+
+    private void showInfoBar(boolean autoHide) {
+        uiHandler.removeCallbacks(hideInfoBarRunnable);
+        infoBar.setVisibility(View.VISIBLE);
+        if (autoHide) {
+            scheduleInfoBarAutoHide();
+        }
+    }
+
+    private void scheduleInfoBarAutoHide() {
+        uiHandler.removeCallbacks(hideInfoBarRunnable);
+        if (channelPanel.getVisibility() != View.VISIBLE) {
+            uiHandler.postDelayed(hideInfoBarRunnable, INFO_BAR_AUTO_HIDE_MS);
+        }
+    }
+
+    private void hideSoftKeyboard() {
+        InputMethodManager imm = (InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
+        if (imm != null && searchView != null) {
+            imm.hideSoftInputFromWindow(searchView.getWindowToken(), 0);
         }
     }
 
@@ -423,19 +515,48 @@ public final class MainActivity extends Activity {
             showChannelPanel(channelPanel.getVisibility() != View.VISIBLE);
             return true;
         }
-        if (channelPanel.getVisibility() != View.VISIBLE) {
-            if (keyCode == KeyEvent.KEYCODE_DPAD_UP || keyCode == KeyEvent.KEYCODE_CHANNEL_UP) {
-                changeChannel(-1);
-                return true;
+        if (keyCode == KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE && playingChannel != null) {
+            if (videoView.isPlaying()) {
+                videoView.pause();
+            } else {
+                videoView.start();
             }
-            if (keyCode == KeyEvent.KEYCODE_DPAD_DOWN || keyCode == KeyEvent.KEYCODE_CHANNEL_DOWN) {
-                changeChannel(1);
-                return true;
+            showInfoBar(true);
+            return true;
+        }
+        if (channelPanel.getVisibility() == View.VISIBLE) {
+            if (keyCode == KeyEvent.KEYCODE_DPAD_RIGHT && playingChannel != null) {
+                View focused = getCurrentFocus();
+                if (focused != searchView && focused != displayModeButton) {
+                    showChannelPanel(false);
+                    return true;
+                }
             }
-            if (keyCode == KeyEvent.KEYCODE_DPAD_LEFT || keyCode == KeyEvent.KEYCODE_DPAD_CENTER || keyCode == KeyEvent.KEYCODE_ENTER) {
-                showChannelPanel(true);
-                return true;
+            return super.dispatchKeyEvent(event);
+        }
+        if (keyCode == KeyEvent.KEYCODE_INFO) {
+            if (infoBar.getVisibility() == View.VISIBLE) {
+                uiHandler.removeCallbacks(hideInfoBarRunnable);
+                infoBar.setVisibility(View.GONE);
+            } else {
+                showInfoBar(true);
             }
+            return true;
+        }
+        if (keyCode == KeyEvent.KEYCODE_DPAD_UP || keyCode == KeyEvent.KEYCODE_CHANNEL_UP) {
+            changeChannel(-1);
+            return true;
+        }
+        if (keyCode == KeyEvent.KEYCODE_DPAD_DOWN || keyCode == KeyEvent.KEYCODE_CHANNEL_DOWN) {
+            changeChannel(1);
+            return true;
+        }
+        if (keyCode == KeyEvent.KEYCODE_DPAD_LEFT
+                || keyCode == KeyEvent.KEYCODE_DPAD_CENTER
+                || keyCode == KeyEvent.KEYCODE_ENTER
+                || keyCode == KeyEvent.KEYCODE_NUMPAD_ENTER) {
+            showChannelPanel(true);
+            return true;
         }
         return super.dispatchKeyEvent(event);
     }
@@ -452,6 +573,8 @@ public final class MainActivity extends Activity {
     @Override
     protected void onStop() {
         super.onStop();
+        uiHandler.removeCallbacks(hideInfoBarRunnable);
+        ++playGeneration;
         videoView.stopPlayback();
     }
 }

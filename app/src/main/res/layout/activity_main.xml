@@ -48,6 +48,8 @@
                 android:ellipsize="end"
                 android:focusable="true"
                 android:maxLines="1"
+                android:nextFocusDown="@id/channel_search"
+                android:nextFocusLeft="@id/source_button"
                 android:paddingLeft="@dimen/control_horizontal_padding"
                 android:paddingTop="4dp"
                 android:paddingRight="@dimen/control_horizontal_padding"
@@ -68,6 +70,9 @@
             android:imeOptions="actionDone"
             android:inputType="text"
             android:maxLines="1"
+            android:nextFocusDown="@id/channel_list"
+            android:nextFocusLeft="@id/channel_search"
+            android:nextFocusUp="@id/source_button"
             android:paddingLeft="@dimen/control_horizontal_padding"
             android:paddingRight="@dimen/control_horizontal_padding"
             android:singleLine="true"
@@ -94,11 +99,15 @@
                 android:layout_width="match_parent"
                 android:layout_height="match_parent"
                 android:choiceMode="singleChoice"
+                android:descendantFocusability="blocksDescendants"
                 android:divider="@android:color/transparent"
                 android:dividerHeight="@dimen/channel_spacing"
+                android:drawSelectorOnTop="true"
                 android:focusable="true"
-                android:listSelector="@android:color/transparent"
-                android:nextFocusRight="@id/video" />
+                android:listSelector="@drawable/channel_selector"
+                android:nextFocusDown="@id/display_mode_button"
+                android:nextFocusLeft="@id/channel_list"
+                android:nextFocusUp="@id/channel_search" />
         </FrameLayout>
 
         <LinearLayout
@@ -115,6 +124,9 @@
                 android:layout_marginRight="@dimen/control_spacing"
                 android:background="@drawable/button_background"
                 android:focusable="true"
+                android:nextFocusLeft="@id/display_mode_button"
+                android:nextFocusRight="@id/retry_button"
+                android:nextFocusUp="@id/channel_list"
                 android:text="@string/display_mode_default"
                 android:textColor="@color/text_primary"
                 android:textSize="@dimen/control_text_size" />
@@ -126,6 +138,8 @@
                 android:layout_weight="1"
                 android:background="@drawable/button_background"
                 android:focusable="true"
+                android:nextFocusLeft="@id/display_mode_button"
+                android:nextFocusUp="@id/channel_list"
                 android:text="@string/retry"
                 android:textColor="@color/text_primary"
                 android:textSize="@dimen/control_text_size" />

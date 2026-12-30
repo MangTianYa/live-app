@@ -14,8 +14,9 @@
     <string name="source_default">源：自动</string>
     <string name="source_button">源：%1$s</string>
     <string name="playing">正在播放：%1$s</string>
+    <string name="resolving_channel">正在解析高清源：%1$s…</string>
     <string name="play_failed">无法播放此频道，请尝试其他频道</string>
-    <string name="controls_hint">触屏：点击画面显示/隐藏列表，上下滑动换台　遥控器：菜单键显示列表，上下键换台</string>
+    <string name="controls_hint">触屏：点击画面显示/隐藏列表，上下滑动换台　遥控器：确定/菜单键显隐列表，上下键换台，右键收起列表</string>
     <string name="retry">重新加载</string>
     <string name="display_mode_title">画面比例</string>
     <string name="display_mode_default">画面：自适应</string>

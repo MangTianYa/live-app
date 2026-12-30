@@ -2,52 +2,82 @@ package cn.chinesetv.app;
 
 final class PlaylistSource {
     static final String ID_AUTO = "auto";
+    static final int TYPE_AUTO = 0;
+    static final int TYPE_MIGU_DIRECT = 1;
+    static final int TYPE_M3U = 2;
 
     static final PlaylistSource AUTO = new PlaylistSource(
             ID_AUTO,
-            "自动（推荐）",
+            "自动（咪咕高清优先）",
             "自动",
+            TYPE_AUTO,
+            false,
             new String[0]);
 
     static final PlaylistSource[] REMOTE_SOURCES = new PlaylistSource[] {
             new PlaylistSource(
-                    "xiaotian",
-                    "综合高清（IPv4）",
-                    "综合高清",
+                    "migu_direct",
+                    "咪咕高清（直连 IPv4）",
+                    "咪咕高清",
+                    TYPE_MIGU_DIRECT,
+                    true,
+                    new String[0]),
+            new PlaylistSource(
+                    "migu_dj",
+                    "咪咕央卫（高频 IPv4）",
+                    "咪咕央卫",
+                    TYPE_M3U,
+                    true,
                     new String[] {
-                            "https://cdn.jsdelivr.net/gh/xiaotian112233/iptv-m3u@main/live.m3u",
-                            "https://raw.githubusercontent.com/xiaotian112233/iptv-m3u/main/live.m3u"
+                            "https://gh-proxy.com/https://raw.githubusercontent.com/djshxjsh233/migu/main/live.m3u",
+                            "https://hk.gh-proxy.org/https://raw.githubusercontent.com/djshxjsh233/migu/main/live.m3u",
+                            "https://gh-proxy.org/https://raw.githubusercontent.com/djshxjsh233/migu/main/live.m3u",
+                            "https://raw.githubusercontent.com/djshxjsh233/migu/main/live.m3u"
                     }),
             new PlaylistSource(
-                    "guovin",
-                    "央卫聚合（IPv4）",
-                    "央卫聚合",
+                    "migu_ioptu",
+                    "咪咕全频（高清 IPv4）",
+                    "咪咕全频",
+                    TYPE_M3U,
+                    true,
                     new String[] {
-                            "https://cdn.jsdelivr.net/gh/Guovin/iptv-api@gd/output/ipv4/result.m3u",
-                            "https://raw.githubusercontent.com/Guovin/iptv-api/gd/output/ipv4/result.m3u"
+                            "https://gh-proxy.com/https://raw.githubusercontent.com/ioptu/migu-video/main/migu.m3u",
+                            "https://hk.gh-proxy.org/https://raw.githubusercontent.com/ioptu/migu-video/main/migu.m3u",
+                            "https://gh-proxy.org/https://raw.githubusercontent.com/ioptu/migu-video/main/migu.m3u",
+                            "https://raw.githubusercontent.com/ioptu/migu-video/main/migu.m3u"
                     }),
             new PlaylistSource(
-                    "iptv_org_cn",
-                    "国际中文（iptv-org）",
-                    "国际中文",
+                    "mytvb_hd",
+                    "1080P 精选（IPv4）",
+                    "1080P精选",
+                    TYPE_M3U,
+                    true,
                     new String[] {
-                            "https://iptv-org.github.io/iptv/countries/cn.m3u"
+                            "https://cdn.jsdelivr.net/gh/qianxuntudou-ops/MyTVB-live-sources@main/output/channels.m3u8",
+                            "https://gh-proxy.com/https://raw.githubusercontent.com/qianxuntudou-ops/MyTVB-live-sources/main/output/channels.m3u8",
+                            "https://raw.githubusercontent.com/qianxuntudou-ops/MyTVB-live-sources/main/output/channels.m3u8"
                     }),
             new PlaylistSource(
-                    "vbskycn",
-                    "地方补充（vbskycn）",
-                    "地方补充",
+                    "suxuang_hd",
+                    "4K/高清综合（IPv4）",
+                    "4K高清",
+                    TYPE_M3U,
+                    true,
                     new String[] {
-                            "https://live.zbds.top/tv/iptv4.m3u",
-                            "https://cdn.jsdelivr.net/gh/vbskycn/iptv@master/tv/iptv4.m3u"
+                            "https://cdn.jsdelivr.net/gh/suxuang/myIPTV@main/ipv4.m3u",
+                            "https://gh-proxy.com/https://raw.githubusercontent.com/suxuang/myIPTV/main/ipv4.m3u",
+                            "https://raw.githubusercontent.com/suxuang/myIPTV/main/ipv4.m3u"
                     }),
             new PlaylistSource(
-                    "fanmingming_v6",
-                    "IPv6 直播源（fanmingming）",
-                    "IPv6源",
+                    "migu_itv_4k",
+                    "咪咕移动4K（限移动网）",
+                    "移动4K",
+                    TYPE_M3U,
+                    false,
                     new String[] {
-                            "https://cdn.jsdelivr.net/gh/fanmingming/live@main/tv/m3u/ipv6.m3u",
-                            "https://raw.githubusercontent.com/fanmingming/live/main/tv/m3u/ipv6.m3u"
+                            "https://cdn.jsdelivr.net/gh/zhanlala/migu-iptv@main/migu.m3u",
+                            "https://gh-proxy.com/https://raw.githubusercontent.com/zhanlala/migu-iptv/main/migu.m3u",
+                            "https://raw.githubusercontent.com/zhanlala/migu-iptv/main/migu.m3u"
                     })
     };
 
@@ -62,17 +92,26 @@ final class PlaylistSource {
     final String id;
     final String label;
     final String shortLabel;
+    final int type;
+    final boolean autoCandidate;
     final String[] urls;
 
-    private PlaylistSource(String id, String label, String shortLabel, String[] urls) {
+    private PlaylistSource(String id, String label, String shortLabel, int type,
+                           boolean autoCandidate, String[] urls) {
         this.id = id;
         this.label = label;
         this.shortLabel = shortLabel;
+        this.type = type;
+        this.autoCandidate = autoCandidate;
         this.urls = urls;
     }
 
     boolean isAuto() {
-        return ID_AUTO.equals(id);
+        return type == TYPE_AUTO;
+    }
+
+    boolean isMiguDirect() {
+        return type == TYPE_MIGU_DIRECT;
     }
 
     static PlaylistSource findById(String id) {
