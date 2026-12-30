@@ -1,0 +1,55 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- Minimalist rounded TV screen outline (strictly inside 66x66dp adaptive safe zone) -->
+    <path
+        android:pathData="M 33,31.5 L 75,31.5 A 10.5,10.5 0 0,1 85.5,42 L 85.5,66 A 10.5,10.5 0 0,1 75,76.5 L 33,76.5 A 10.5,10.5 0 0,1 22.5,66 L 22.5,42 A 10.5,10.5 0 0,1 33,31.5 Z"
+        android:strokeWidth="5.4"
+        android:strokeLineJoin="round">
+        <aapt:attr name="android:strokeColor">
+            <gradient
+                android:startX="22"
+                android:startY="31"
+                android:endX="86"
+                android:endY="77"
+                android:type="linear">
+                <item android:offset="0.0" android:color="#FFD56B" />
+                <item android:offset="1.0" android:color="#E89A2C" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Minimalist centered rounded Play triangle -->
+    <path
+        android:pathData="M 48,45.2 L 64.5,54 L 48,62.8 Z"
+        android:strokeWidth="2.6"
+        android:strokeLineJoin="round">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:startX="46"
+                android:startY="44"
+                android:endX="66"
+                android:endY="64"
+                android:type="linear">
+                <item android:offset="0.0" android:color="#FFD56B" />
+                <item android:offset="1.0" android:color="#E89A2C" />
+            </gradient>
+        </aapt:attr>
+        <aapt:attr name="android:strokeColor">
+            <gradient
+                android:startX="46"
+                android:startY="44"
+                android:endX="66"
+                android:endY="64"
+                android:type="linear">
+                <item android:offset="0.0" android:color="#FFD56B" />
+                <item android:offset="1.0" android:color="#E89A2C" />
+            </gradient>
+        </aapt:attr>
+    </path>
+</vector>
