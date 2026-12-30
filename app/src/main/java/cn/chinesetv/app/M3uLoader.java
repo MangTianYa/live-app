@@ -307,6 +307,7 @@ final class M3uLoader {
                 || "更新时间".equals(groupTitle)
                 || "SkylineWebcams".equalsIgnoreCase(groupTitle)
                 || "支持作者".equals(name)
+                || ChannelCategory.isExcludedChannelName(name)
                 || (name != null && name.contains("使用说明"));
     }
 }

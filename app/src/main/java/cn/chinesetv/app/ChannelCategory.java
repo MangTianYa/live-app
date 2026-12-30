@@ -92,8 +92,16 @@ final class ChannelCategory {
         return cleanGroup.contains("卫视");
     }
 
+    static boolean isExcludedChannelName(String name) {
+        if (name == null || name.length() == 0) {
+            return false;
+        }
+        String cleanName = stripBracketTags(name);
+        return cleanName.contains("深圳都市");
+    }
+
     static boolean isShenzhen(Channel channel) {
-        if (channel == null || isScenicWebcam(channel)) {
+        if (channel == null || isScenicWebcam(channel) || isExcludedChannelName(channel.name)) {
             return false;
         }
         String cleanName = stripBracketTags(channel.name);
@@ -101,7 +109,7 @@ final class ChannelCategory {
     }
 
     static boolean isGuangdong(Channel channel) {
-        if (isScenicWebcam(channel)) {
+        if (channel == null || isScenicWebcam(channel) || isExcludedChannelName(channel.name)) {
             return false;
         }
         String cleanName = stripBracketTags(channel.name);
@@ -187,20 +195,17 @@ final class ChannelCategory {
         if ("深圳直播".equals(dedupeKey)) {
             return 1;
         }
-        if ("深圳都市".equals(dedupeKey)) {
+        if ("深圳电视剧".equals(dedupeKey)) {
             return 2;
         }
-        if ("深圳电视剧".equals(dedupeKey)) {
+        if ("深圳少儿".equals(dedupeKey)) {
             return 3;
         }
-        if ("深圳少儿".equals(dedupeKey)) {
+        if ("深圳财经生活".equals(dedupeKey)) {
             return 4;
         }
-        if ("深圳财经生活".equals(dedupeKey)) {
-            return 5;
-        }
         if (dedupeKey.startsWith("深圳") || dedupeKey.startsWith("深视")) {
-            return 6;
+            return 5;
         }
         if ("广东卫视".equals(dedupeKey)) {
             return 7;
