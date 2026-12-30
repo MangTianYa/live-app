@@ -88,6 +88,7 @@ public final class MainActivity extends Activity {
     private boolean dialogOpen;
     private boolean menuLongPressTriggered;
     private boolean menuKeyTracking;
+    private boolean h264FallbackAttempted;
     private int loadGeneration;
     private int playGeneration;
 
@@ -189,6 +190,13 @@ public final class MainActivity extends Activity {
             public boolean onError(MediaPlayer mediaPlayer, int what, int extra) {
                 if (playingChannel != null && playingChannel.isMiguDirect()) {
                     MiguLiveLoader.invalidateCache(playingChannel.miguPid);
+                    if (!h264FallbackAttempted
+                            && (selectedQuality == AppPreferences.QUALITY_AUTO
+                                || selectedQuality == AppPreferences.QUALITY_UHD)) {
+                        h264FallbackAttempted = true;
+                        playResolvedChannel(playingChannel, AppPreferences.QUALITY_HD);
+                        return true;
+                    }
                 }
                 statusView.setText(R.string.play_failed);
                 if (quickBar.getVisibility() != View.VISIBLE) {
@@ -509,11 +517,15 @@ public final class MainActivity extends Activity {
     }
 
     private void playResolvedChannel(final Channel channel) {
+        h264FallbackAttempted = false;
+        playResolvedChannel(channel, selectedQuality);
+    }
+
+    private void playResolvedChannel(final Channel channel, final int qualitySnapshot) {
         playingChannel = channel;
         currentVideoWidth = 0;
         currentVideoHeight = 0;
         final int generation = ++playGeneration;
-        final int qualitySnapshot = selectedQuality;
 
         AppPreferences.get(this).edit()
                 .putString(AppPreferences.LAST_CHANNEL_URL_KEY, channel.url)

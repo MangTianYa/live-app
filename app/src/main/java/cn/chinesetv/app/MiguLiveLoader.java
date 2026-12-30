@@ -174,16 +174,18 @@ final class MiguLiveLoader {
         String resolved = null;
         if (qualityMode == AppPreferences.QUALITY_SD || GUANGDONG_TV_PID.equals(pid)) {
             resolved = requestSignedUrl(pid, "2", false);
-        } else if (qualityMode == AppPreferences.QUALITY_UHD) {
-            resolved = requestSignedUrl(pid, "3", true);
-            if (resolved == null) {
-                resolved = requestSignedUrl(pid, "3", false);
-            }
+        } else if (qualityMode == AppPreferences.QUALITY_HD) {
+            resolved = requestSignedUrl(pid, "3", false);
             if (resolved == null) {
                 resolved = requestSignedUrl(pid, "2", false);
             }
         } else {
-            resolved = requestSignedUrl(pid, "3", false);
+            // QUALITY_AUTO (default) and QUALITY_UHD: prefer highest resolution (HEVC/4K-capable) first,
+            // then fall back gracefully to H.264 HD and SD.
+            resolved = requestSignedUrl(pid, "3", true);
+            if (resolved == null) {
+                resolved = requestSignedUrl(pid, "3", false);
+            }
             if (resolved == null) {
                 resolved = requestSignedUrl(pid, "2", false);
             }
@@ -242,7 +244,7 @@ final class MiguLiveLoader {
                 + "&timestamp=" + timestamp
                 + "&salt=" + salt
                 + "&flvEnable=true&super4k=true"
-                + (enableH265 ? "&h265N=true" : "");
+                + (enableH265 ? "&h265N=true&4kvivid=true&2Kvivid=true&vivid=2" : "");
 
         HttpURLConnection connection = (HttpURLConnection) new URL(requestUrl).openConnection();
         connection.setConnectTimeout(CONNECT_TIMEOUT_MS);

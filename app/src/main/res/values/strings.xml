@@ -53,7 +53,7 @@
     <string name="controls_hint">触屏：点击显隐列表，长按呼出底栏，上下滑换台　遥控器：短按菜单显隐列表，长按菜单呼出底栏，无操作10秒自动隐藏</string>
     <string name="quick_bar_hint">遥控器左右键选择，确定键切换，上键/返回键关闭（10秒无操作自动隐藏）</string>
     <string name="quick_quality_button">分辨率：%1$s</string>
-    <string name="quick_quality_default">分辨率：自动</string>
+    <string name="quick_quality_default">分辨率：最高</string>
     <string name="quality_title">切换分辨率 / 清晰度</string>
     <string name="retry">重新加载</string>
     <string name="display_mode_title">画面比例</string>
@@ -67,13 +67,13 @@
         <item>4:3</item>
     </string-array>
     <string-array name="video_qualities">
-        <item>自动（高清优先）</item>
-        <item>超清（HEVC 优先）</item>
+        <item>最高画质（默认）</item>
+        <item>超清（HEVC）</item>
         <item>高清（H.264）</item>
         <item>标清（流畅）</item>
     </string-array>
     <string-array name="video_quality_short_labels">
-        <item>自动</item>
+        <item>最高</item>
         <item>超清</item>
         <item>高清</item>
         <item>标清</item>
