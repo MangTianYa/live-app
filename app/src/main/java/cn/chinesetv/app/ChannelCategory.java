@@ -136,6 +136,9 @@ final class ChannelCategory {
             }
         }
         String key = compact.toString();
+        if ("广东4K超高清".equals(key) || "广东4K".equals(key)) {
+            return "广东4K";
+        }
         boolean stripped = true;
         while (stripped && key.length() > 2) {
             stripped = false;
@@ -152,6 +155,9 @@ final class ChannelCategory {
         }
         if ("南方卫视".equals(key)) {
             return "大湾区卫视";
+        }
+        if ("广东影视".equals(key)) {
+            return "南方影视";
         }
         if ("深圳财经".equals(key)) {
             return "深圳财经生活";
