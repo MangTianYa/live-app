@@ -422,7 +422,8 @@ public final class MainActivity extends Activity {
         }
         if (sourceChanged) {
             stoppedInBackground = false;
-            loadChannels(true, true, false);
+            boolean resetCategory = (selectedCategory != ChannelCategory.GUANGDONG);
+            loadChannels(true, resetCategory, false);
         } else if (qualityChanged && playingChannel != null) {
             stoppedInBackground = false;
             replayCurrentChannel();
@@ -922,27 +923,47 @@ public final class MainActivity extends Activity {
         visibleChannels.clear();
 
         if (selectedCategory == ChannelCategory.GUANGDONG) {
+            List<Channel> mergedGuangdong = new ArrayList<Channel>();
+            Set<String> seenKeys = new HashSet<String>();
+
+            // 1. Always pin Shenzhen channels at the top of the Guangdong list, unchanged across source switches.
             if (guangdongSyncReady && !syncedGuangdongChannels.isEmpty()) {
                 for (Channel channel : syncedGuangdongChannels) {
-                    if (normalizedQuery.length() == 0
-                            || channel.name.toLowerCase().contains(normalizedQuery)) {
-                        visibleChannels.add(channel);
-                    }
-                }
-            } else {
-                Set<String> seenKeys = new HashSet<String>();
-                for (Channel channel : allChannels) {
-                    if (!ChannelCategory.isGuangdong(channel)) {
+                    if (!ChannelCategory.isShenzhen(channel)) {
                         continue;
                     }
                     String dedupeKey = ChannelCategory.dedupeKey(channel.name);
-                    if (dedupeKey.length() > 0 && !seenKeys.add(dedupeKey)) {
-                        continue;
+                    if (dedupeKey.length() == 0 || seenKeys.add(dedupeKey)) {
+                        mergedGuangdong.add(channel);
                     }
-                    if (normalizedQuery.length() == 0
-                            || channel.name.toLowerCase().contains(normalizedQuery)) {
-                        visibleChannels.add(channel);
-                    }
+                }
+            }
+            for (Channel pinned : GuangdongChannelSyncer.pinnedShenzhenChannels()) {
+                String dedupeKey = ChannelCategory.dedupeKey(pinned.name);
+                if (dedupeKey.length() == 0 || seenKeys.add(dedupeKey)) {
+                    mergedGuangdong.add(pinned);
+                }
+            }
+
+            // 2. Append remaining deduplicated Guangdong channels (synced across all sources, or current source while syncing).
+            List<Channel> remainderSource = (guangdongSyncReady && !syncedGuangdongChannels.isEmpty())
+                    ? syncedGuangdongChannels
+                    : allChannels;
+            for (Channel channel : remainderSource) {
+                if (!ChannelCategory.isGuangdong(channel)) {
+                    continue;
+                }
+                String dedupeKey = ChannelCategory.dedupeKey(channel.name);
+                if (dedupeKey.length() > 0 && !seenKeys.add(dedupeKey)) {
+                    continue;
+                }
+                mergedGuangdong.add(channel);
+            }
+
+            for (Channel channel : mergedGuangdong) {
+                if (normalizedQuery.length() == 0
+                        || channel.name.toLowerCase().contains(normalizedQuery)) {
+                    visibleChannels.add(channel);
                 }
             }
         } else {

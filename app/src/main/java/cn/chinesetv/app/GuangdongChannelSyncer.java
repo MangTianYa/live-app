@@ -319,6 +319,20 @@ final class GuangdongChannelSyncer {
             }
 
             List<RankedChannel> chosen = !verifiedResults.isEmpty() ? verifiedResults : fallbackResults;
+
+            // Guarantee all pinned Shenzhen channels are always present in the Guangdong list
+            // regardless of which playback source is active or any transient probe hiccup.
+            Set<String> presentKeys = new HashSet<String>();
+            for (RankedChannel item : chosen) {
+                presentKeys.add(item.dedupeKey);
+            }
+            for (Channel pinned : pinnedShenzhenChannels()) {
+                String pinnedKey = ChannelCategory.dedupeKey(pinned.name);
+                if (presentKeys.add(pinnedKey)) {
+                    chosen.add(new RankedChannel(pinnedKey, pinned, 110));
+                }
+            }
+
             Collections.sort(chosen, new Comparator<RankedChannel>() {
                 @Override
                 public int compare(RankedChannel a, RankedChannel b) {
@@ -349,6 +363,34 @@ final class GuangdongChannelSyncer {
         } finally {
             pool.shutdownNow();
         }
+    }
+
+    /**
+     * Source-independent pinned Shenzhen channels fixed at the top of the Guangdong category.
+     * Each entry carries verified multi-route backups and stays unchanged when switching sources.
+     */
+    static List<Channel> pinnedShenzhenChannels() {
+        List<Channel> pinned = new ArrayList<Channel>();
+        pinned.add(new Channel(
+                "深圳卫视4K",
+                "http://livepull-tcyzb.sztv.com.cn/4KBack.m3u8",
+                "广东").withBackups(new Channel[] {
+                        new Channel("深圳卫视", "http://yncbn.ks-cdn.gitv.tv/gitv_live/G_SHENZHEN-HQ/G_SHENZHEN-HQ.m3u8", "广东"),
+                        new Channel("深圳卫视4K", "https://shangyan-livod-cdn.cmsrict.com/gitv_live/G_SHENZHEN-HQ/G_SHENZHEN-HQ.m3u8", "广东"),
+                        new Channel("深圳卫视", "http://107.150.60.122/live/szwshd.m3u8", "广东")
+                }));
+        pinned.add(new Channel(
+                "深圳直播（第一现场）",
+                "https://livepull-tcyzb.sztv.com.cn/live/YSZ_regularlive.m3u8",
+                "广东"));
+        pinned.add(new Channel(
+                "深圳少儿频道",
+                "http://173.208.212.130:8181/720p/gdszse.m3u8",
+                "广东").withBackups(new Channel[] {
+                        new Channel("深圳少儿频道", "http://107.150.60.122/live/gdszse.m3u8", "广东"),
+                        new Channel("深圳少儿频道", "http://38.75.136.137:98/gslb/dsdqbv/gdszse.m3u8?auth=test20251009", "广东")
+                }));
+        return pinned;
     }
 
     private static List<Channel> verifiedSmoothSeeds() {

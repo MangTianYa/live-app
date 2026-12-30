@@ -92,6 +92,14 @@ final class ChannelCategory {
         return cleanGroup.contains("卫视");
     }
 
+    static boolean isShenzhen(Channel channel) {
+        if (channel == null || isScenicWebcam(channel)) {
+            return false;
+        }
+        String cleanName = stripBracketTags(channel.name);
+        return cleanName.contains("深圳") || cleanName.contains("深视");
+    }
+
     static boolean isGuangdong(Channel channel) {
         if (isScenicWebcam(channel)) {
             return false;
@@ -172,46 +180,50 @@ final class ChannelCategory {
     }
 
     static int guangdongSortRank(String dedupeKey) {
-        if ("广东卫视".equals(dedupeKey)) {
+        // Pin all Shenzhen-related channels at the top of the Guangdong category.
+        if ("深圳卫视".equals(dedupeKey)) {
             return 0;
         }
-        if ("深圳卫视".equals(dedupeKey)) {
+        if ("深圳直播".equals(dedupeKey)) {
             return 1;
         }
-        if ("大湾区卫视".equals(dedupeKey)) {
+        if ("深圳都市".equals(dedupeKey)) {
             return 2;
         }
-        if ("广东珠江".equals(dedupeKey)) {
+        if ("深圳电视剧".equals(dedupeKey)) {
             return 3;
         }
-        if ("深圳都市".equals(dedupeKey)) {
+        if ("深圳少儿".equals(dedupeKey)) {
             return 4;
         }
-        if ("深圳电视剧".equals(dedupeKey)) {
+        if ("深圳财经生活".equals(dedupeKey)) {
             return 5;
         }
-        if ("深圳少儿".equals(dedupeKey)) {
+        if (dedupeKey.startsWith("深圳") || dedupeKey.startsWith("深视")) {
             return 6;
         }
-        if ("深圳财经生活".equals(dedupeKey)) {
+        if ("广东卫视".equals(dedupeKey)) {
             return 7;
         }
-        if ("深圳直播".equals(dedupeKey)) {
+        if ("大湾区卫视".equals(dedupeKey)) {
             return 8;
         }
-        if (dedupeKey.startsWith("深圳")) {
+        if ("广东珠江".equals(dedupeKey)) {
             return 9;
         }
-        if (dedupeKey.startsWith("广东")) {
+        if ("广东体育".equals(dedupeKey)) {
             return 10;
         }
-        if (dedupeKey.startsWith("广州")) {
+        if (dedupeKey.startsWith("广东")) {
             return 11;
         }
-        if (dedupeKey.startsWith("南方") || dedupeKey.contains("嘉佳")) {
+        if (dedupeKey.startsWith("广州")) {
             return 12;
         }
-        return 13;
+        if (dedupeKey.startsWith("南方") || dedupeKey.contains("嘉佳")) {
+            return 13;
+        }
+        return 14;
     }
 
     static String stripBracketTags(String text) {
