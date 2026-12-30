@@ -1,5 +1,7 @@
 package cn.chinesetv.app;
 
+import android.net.Uri;
+
 import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.InputStream;
@@ -213,7 +215,7 @@ final class M3uLoader {
             candidate = candidate.substring(0, dollar).trim();
         }
         if (candidate.startsWith("http://") || candidate.startsWith("https://")) {
-            return candidate;
+            return Uri.encode(candidate, "@#&=*+-_.,:!?()/~'%[]");
         }
         return null;
     }
@@ -222,7 +224,11 @@ final class M3uLoader {
         String lower = url.toLowerCase(Locale.US);
         return lower.endsWith(".txt")
                 || lower.endsWith(".md")
-                || lower.contains("txmov2.a.kwimgs.com");
+                || lower.endsWith(".flv")
+                || lower.contains("/rtp/")
+                || lower.contains("/udp/")
+                || lower.contains("txmov2.a.kwimgs.com")
+                || lower.contains("vd2.bdstatic.com");
     }
 
     private static boolean isCompatibleDomainAacUrl(String url) {

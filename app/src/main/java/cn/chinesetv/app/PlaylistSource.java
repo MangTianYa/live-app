@@ -65,16 +65,17 @@ final class PlaylistSource {
                             "https://raw.githubusercontent.com/qianxuntudou-ops/MyTVB-live-sources/main/output/channels.m3u8"
                     }),
             new PlaylistSource(
-                    "suxuang_hd",
-                    "4K/高清综合（IPv4）",
-                    "4K高清",
+                    "iptv_4k",
+                    "4K 超高清（CCTV4K/卫视）",
+                    "4K超清",
                     TYPE_M3U,
                     true,
                     false,
                     new String[] {
-                            "https://cdn.jsdelivr.net/gh/suxuang/myIPTV@main/ipv4.m3u",
-                            "https://gh-proxy.com/https://raw.githubusercontent.com/suxuang/myIPTV/main/ipv4.m3u",
-                            "https://raw.githubusercontent.com/suxuang/myIPTV/main/ipv4.m3u"
+                            "https://gh-proxy.org/https://raw.githubusercontent.com/1115yt/iptv-4k-gd-gz/main/m3u/4k-all.m3u",
+                            "https://gh-proxy.com/https://raw.githubusercontent.com/1115yt/iptv-4k-gd-gz/main/m3u/4k-all.m3u",
+                            "https://hk.gh-proxy.org/https://raw.githubusercontent.com/1115yt/iptv-4k-gd-gz/main/m3u/4k-all.m3u",
+                            "https://raw.githubusercontent.com/1115yt/iptv-4k-gd-gz/main/m3u/4k-all.m3u"
                     }),
             new PlaylistSource(
                     "migu_itv_4k",
