@@ -78,6 +78,33 @@ final class PlaylistSource {
                             "https://raw.githubusercontent.com/1115yt/iptv-4k-gd-gz/main/m3u/4k-all.m3u"
                     }),
             new PlaylistSource(
+                    "best_fan_tri",
+                    "三网央卫（best-fan IPv4）",
+                    "三网央卫",
+                    TYPE_M3U,
+                    true,
+                    false,
+                    new String[] {
+                            "https://gh-proxy.org/https://raw.githubusercontent.com/best-fan/iptv-sources/main/cn_all.m3u8",
+                            "https://gh-proxy.com/https://raw.githubusercontent.com/best-fan/iptv-sources/main/cn_all.m3u8",
+                            "https://hk.gh-proxy.org/https://raw.githubusercontent.com/best-fan/iptv-sources/main/cn_all.m3u8",
+                            "https://cdn.jsdelivr.net/gh/best-fan/iptv-sources@main/cn_all.m3u8",
+                            "https://raw.githubusercontent.com/best-fan/iptv-sources/main/cn_all.m3u8"
+                    }),
+            new PlaylistSource(
+                    "vbskycn_tri",
+                    "三网综合（国内直连 IPv4）",
+                    "三网综合",
+                    TYPE_M3U,
+                    true,
+                    false,
+                    new String[] {
+                            "https://live.zbds.top/tv/iptv4.m3u",
+                            "https://gh-proxy.org/https://raw.githubusercontent.com/vbskycn/iptv/master/tv/iptv4.m3u",
+                            "https://gh-proxy.com/https://raw.githubusercontent.com/vbskycn/iptv/master/tv/iptv4.m3u",
+                            "https://cdn.jsdelivr.net/gh/vbskycn/iptv@master/tv/iptv4.m3u"
+                    }),
+            new PlaylistSource(
                     "migu_itv_4k",
                     "咪咕移动4K（限移动网）",
                     "移动4K",
