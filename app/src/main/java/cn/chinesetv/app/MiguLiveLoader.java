@@ -33,7 +33,7 @@ final class MiguLiveLoader {
     private static final String DD_KEYS = "cdabyzwxkl";
     private static final String H5_USER_AGENT =
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
-    private static final String ANDROID_USER_AGENT =
+    static final String ANDROID_USER_AGENT =
             "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36";
 
     private static final String[] CATEGORY_IDS = new String[] {
@@ -49,6 +49,7 @@ final class MiguLiveLoader {
     };
 
     private static final Set<String> EXCLUDED_NAMES = new HashSet<String>();
+    private static final Set<String> EXCLUDED_PIDS = new HashSet<String>();
     private static final Map<String, CachedUrl> URL_CACHE = new HashMap<String, CachedUrl>();
     private static final Random RANDOM = new Random();
     private static final String CLIENT_ID = md5("chinesetv-" + System.currentTimeMillis());
@@ -61,6 +62,8 @@ final class MiguLiveLoader {
         EXCLUDED_NAMES.add("海南广播电视总台新闻频道");
         EXCLUDED_NAMES.add("海南广播电视总台文旅频道");
         EXCLUDED_NAMES.add("海南广播电视总台少儿频道");
+        // 东南卫视在咪咕接口返回 COPYRIGHT_SHIELD_INVALID，无法匿名播放
+        EXCLUDED_PIDS.add("849116810");
     }
 
     private static final class CachedUrl {
@@ -138,7 +141,9 @@ final class MiguLiveLoader {
                 if (name.length() == 0 || pid.length() == 0) {
                     continue;
                 }
-                if (EXCLUDED_NAMES.contains(name) || seenPids.contains(pid)) {
+                if (EXCLUDED_NAMES.contains(name)
+                        || EXCLUDED_PIDS.contains(pid)
+                        || seenPids.contains(pid)) {
                     continue;
                 }
                 seenPids.add(pid);
@@ -174,18 +179,19 @@ final class MiguLiveLoader {
         String resolved = null;
         if (qualityMode == AppPreferences.QUALITY_SD || GUANGDONG_TV_PID.equals(pid)) {
             resolved = requestSignedUrl(pid, "2", false);
-        } else if (qualityMode == AppPreferences.QUALITY_HD) {
-            resolved = requestSignedUrl(pid, "3", false);
-            if (resolved == null) {
-                resolved = requestSignedUrl(pid, "2", false);
-            }
-        } else {
-            // QUALITY_AUTO (default) and QUALITY_UHD: prefer highest resolution (HEVC/4K-capable) first,
-            // then fall back gracefully to H.264 HD and SD.
+        } else if (qualityMode == AppPreferences.QUALITY_UHD) {
+            // Optional HEVC/4K mode with graceful H.264 fallback.
             resolved = requestSignedUrl(pid, "3", true);
             if (resolved == null) {
                 resolved = requestSignedUrl(pid, "3", false);
             }
+            if (resolved == null) {
+                resolved = requestSignedUrl(pid, "2", false);
+            }
+        } else {
+            // QUALITY_AUTO (default) and QUALITY_HD: use universal H.264 HD (107/107 verified)
+            // to prevent black-screen audio-only playback on Migu kailu H.265 channels (e.g. CCTV1/2).
+            resolved = requestSignedUrl(pid, "3", false);
             if (resolved == null) {
                 resolved = requestSignedUrl(pid, "2", false);
             }

@@ -8,6 +8,7 @@ import java.net.HttpURLConnection;
 import java.net.URL;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -20,6 +21,8 @@ final class M3uLoader {
     private static final Pattern GROUP_TITLE_PATTERN = Pattern.compile("group-title=\"([^\"]+)\"");
     private static final Pattern USER_AGENT_PATTERN = Pattern.compile("http-user-agent=\"([^\"]+)\"");
     private static final Pattern REFERER_PATTERN = Pattern.compile("http-referr?er=\"([^\"]+)\"");
+    private static final Pattern NUMERIC_IPV4_HOST_PATTERN =
+            Pattern.compile("^https?://\\d+\\.\\d+\\.\\d+\\.\\d+(:\\d+)?(/|$)");
 
     static final class LoadResult {
         final List<Channel> channels;
@@ -67,7 +70,7 @@ final class M3uLoader {
         }
         for (String url : source.urls) {
             try {
-                return load(url);
+                return load(url, source.domainAacOnly);
             } catch (Exception ignored) {
                 // Try the next mirror URL for this source.
             }
@@ -75,12 +78,12 @@ final class M3uLoader {
         return null;
     }
 
-    static List<Channel> load(String playlistUrl) throws IOException {
+    static List<Channel> load(String playlistUrl, boolean domainAacOnly) throws IOException {
         HttpURLConnection connection = openFollowingRedirects(playlistUrl);
         InputStream input = null;
         try {
             input = connection.getInputStream();
-            return parse(input);
+            return parse(input, domainAacOnly);
         } finally {
             if (input != null) {
                 input.close();
@@ -128,7 +131,7 @@ final class M3uLoader {
         return channels;
     }
 
-    private static List<Channel> parse(InputStream input) throws IOException {
+    private static List<Channel> parse(InputStream input, boolean domainAacOnly) throws IOException {
         List<Channel> ipv4Channels = new ArrayList<Channel>();
         List<Channel> ipv6Channels = new ArrayList<Channel>();
         BufferedReader reader = new BufferedReader(new InputStreamReader(input, "UTF-8"));
@@ -162,7 +165,10 @@ final class M3uLoader {
                 }
             } else if (pendingName != null && (line.startsWith("http://") || line.startsWith("https://"))) {
                 String streamUrl = normalizeStreamUrl(line);
-                if (!skipPending && streamUrl != null && !isNonStreamUrl(streamUrl)) {
+                if (!skipPending
+                        && streamUrl != null
+                        && !isNonStreamUrl(streamUrl)
+                        && (!domainAacOnly || isCompatibleDomainAacUrl(streamUrl))) {
                     Channel channel = new Channel(
                             ChannelNameTranslator.translate(pendingId, pendingName),
                             streamUrl,
@@ -213,8 +219,26 @@ final class M3uLoader {
     }
 
     private static boolean isNonStreamUrl(String url) {
-        String lower = url.toLowerCase();
-        return lower.endsWith(".txt") || lower.endsWith(".md");
+        String lower = url.toLowerCase(Locale.US);
+        return lower.endsWith(".txt")
+                || lower.endsWith(".md")
+                || lower.contains("txmov2.a.kwimgs.com");
+    }
+
+    private static boolean isCompatibleDomainAacUrl(String url) {
+        String lower = url.toLowerCase(Locale.US);
+        // Filter out hotel/telecom bare-IP streams (mostly MP2/AC-3 silent on native Android VideoView
+        // or dead overseas IPs) and known broken/non-mainland hosts so 1080P精选 stays 100% AAC audible.
+        if (NUMERIC_IPV4_HOST_PATTERN.matcher(lower).find()) {
+            return false;
+        }
+        if (lower.contains("/tsfile/live/")
+                || lower.contains("sagrad.org")
+                || lower.contains("dash2.antik.sk")
+                || lower.contains("streamlock.net")) {
+            return false;
+        }
+        return true;
     }
 
     private static boolean isIpv6LiteralUrl(String url) {
@@ -224,6 +248,7 @@ final class M3uLoader {
     private static boolean isPlaceholderEntry(String tvgId, String groupTitle, String name) {
         return "更新时间".equals(tvgId)
                 || "更新时间".equals(groupTitle)
+                || "SkylineWebcams".equalsIgnoreCase(groupTitle)
                 || "支持作者".equals(name)
                 || (name != null && name.contains("使用说明"));
     }

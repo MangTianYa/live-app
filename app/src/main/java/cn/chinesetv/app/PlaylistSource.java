@@ -12,6 +12,7 @@ final class PlaylistSource {
             "自动",
             TYPE_AUTO,
             false,
+            false,
             new String[0]);
 
     static final PlaylistSource[] REMOTE_SOURCES = new PlaylistSource[] {
@@ -21,6 +22,7 @@ final class PlaylistSource {
                     "咪咕高清",
                     TYPE_MIGU_DIRECT,
                     true,
+                    false,
                     new String[0]),
             new PlaylistSource(
                     "migu_dj",
@@ -28,6 +30,7 @@ final class PlaylistSource {
                     "咪咕央卫",
                     TYPE_M3U,
                     true,
+                    false,
                     new String[] {
                             "https://gh-proxy.com/https://raw.githubusercontent.com/djshxjsh233/migu/main/live.m3u",
                             "https://hk.gh-proxy.org/https://raw.githubusercontent.com/djshxjsh233/migu/main/live.m3u",
@@ -35,16 +38,17 @@ final class PlaylistSource {
                             "https://raw.githubusercontent.com/djshxjsh233/migu/main/live.m3u"
                     }),
             new PlaylistSource(
-                    "migu_ioptu",
+                    "migu_willis",
                     "咪咕全频（高清 IPv4）",
                     "咪咕全频",
                     TYPE_M3U,
                     true,
+                    false,
                     new String[] {
-                            "https://gh-proxy.com/https://raw.githubusercontent.com/ioptu/migu-video/main/migu.m3u",
-                            "https://hk.gh-proxy.org/https://raw.githubusercontent.com/ioptu/migu-video/main/migu.m3u",
-                            "https://gh-proxy.org/https://raw.githubusercontent.com/ioptu/migu-video/main/migu.m3u",
-                            "https://raw.githubusercontent.com/ioptu/migu-video/main/migu.m3u"
+                            "https://gh-proxy.com/https://raw.githubusercontent.com/willisfeng/migu/main/migu.m3u",
+                            "https://hk.gh-proxy.org/https://raw.githubusercontent.com/willisfeng/migu/main/migu.m3u",
+                            "https://gh-proxy.org/https://raw.githubusercontent.com/willisfeng/migu/main/migu.m3u",
+                            "https://raw.githubusercontent.com/willisfeng/migu/main/migu.m3u"
                     }),
             new PlaylistSource(
                     "mytvb_hd",
@@ -52,9 +56,12 @@ final class PlaylistSource {
                     "1080P精选",
                     TYPE_M3U,
                     true,
+                    true,
                     new String[] {
-                            "https://cdn.jsdelivr.net/gh/qianxuntudou-ops/MyTVB-live-sources@main/output/channels.m3u8",
                             "https://gh-proxy.com/https://raw.githubusercontent.com/qianxuntudou-ops/MyTVB-live-sources/main/output/channels.m3u8",
+                            "https://hk.gh-proxy.org/https://raw.githubusercontent.com/qianxuntudou-ops/MyTVB-live-sources/main/output/channels.m3u8",
+                            "https://gh-proxy.org/https://raw.githubusercontent.com/qianxuntudou-ops/MyTVB-live-sources/main/output/channels.m3u8",
+                            "https://cdn.jsdelivr.net/gh/qianxuntudou-ops/MyTVB-live-sources@main/output/channels.m3u8",
                             "https://raw.githubusercontent.com/qianxuntudou-ops/MyTVB-live-sources/main/output/channels.m3u8"
                     }),
             new PlaylistSource(
@@ -63,6 +70,7 @@ final class PlaylistSource {
                     "4K高清",
                     TYPE_M3U,
                     true,
+                    false,
                     new String[] {
                             "https://cdn.jsdelivr.net/gh/suxuang/myIPTV@main/ipv4.m3u",
                             "https://gh-proxy.com/https://raw.githubusercontent.com/suxuang/myIPTV/main/ipv4.m3u",
@@ -73,6 +81,7 @@ final class PlaylistSource {
                     "咪咕移动4K（限移动网）",
                     "移动4K",
                     TYPE_M3U,
+                    false,
                     false,
                     new String[] {
                             "https://cdn.jsdelivr.net/gh/zhanlala/migu-iptv@main/migu.m3u",
@@ -94,15 +103,17 @@ final class PlaylistSource {
     final String shortLabel;
     final int type;
     final boolean autoCandidate;
+    final boolean domainAacOnly;
     final String[] urls;
 
     private PlaylistSource(String id, String label, String shortLabel, int type,
-                           boolean autoCandidate, String[] urls) {
+                           boolean autoCandidate, boolean domainAacOnly, String[] urls) {
         this.id = id;
         this.label = label;
         this.shortLabel = shortLabel;
         this.type = type;
         this.autoCandidate = autoCandidate;
+        this.domainAacOnly = domainAacOnly;
         this.urls = urls;
     }
 

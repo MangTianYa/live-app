@@ -6,10 +6,7 @@ import android.content.DialogInterface;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.res.Configuration;
-import android.media.MediaPlayer;
-import android.net.Uri;
 import android.os.AsyncTask;
-import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
@@ -31,6 +28,7 @@ import android.widget.ListView;
 import android.widget.TextView;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -40,6 +38,7 @@ public final class MainActivity extends Activity {
     private static final int REQUEST_SETTINGS = 1001;
     private static final long OVERLAY_AUTO_HIDE_MS = 10000L;
     private static final long MENU_LONG_PRESS_MS = 550L;
+    private static final long VIDEO_CHECK_DELAY_MS = 2500L;
 
     private final List<Channel> allChannels = new ArrayList<Channel>();
     private final List<Channel> visibleChannels = new ArrayList<Channel>();
@@ -63,6 +62,22 @@ public final class MainActivity extends Activity {
         }
     };
 
+    private final Runnable checkVideoRenderedRunnable = new Runnable() {
+        @Override
+        public void run() {
+            if (isFinishing() || playingChannel == null || !playingChannel.isMiguDirect()) {
+                return;
+            }
+            if (currentVideoWidth <= 0 || currentVideoHeight <= 0) {
+                if (!h264FallbackAttempted && activeQualitySnapshot == AppPreferences.QUALITY_UHD) {
+                    h264FallbackAttempted = true;
+                    MiguLiveLoader.invalidateCache(playingChannel.miguPid);
+                    playResolvedChannel(playingChannel, AppPreferences.QUALITY_HD);
+                }
+            }
+        }
+    };
+
     private AspectRatioVideoView videoView;
     private View channelPanel;
     private View infoBar;
@@ -81,6 +96,7 @@ public final class MainActivity extends Activity {
     private PlaylistSource selectedSource = PlaylistSource.AUTO;
     private int selectedDisplayMode = AspectRatioVideoView.MODE_FIT;
     private int selectedQuality = AppPreferences.QUALITY_AUTO;
+    private int activeQualitySnapshot = AppPreferences.QUALITY_AUTO;
     private Channel playingChannel;
     private int currentVideoWidth;
     private int currentVideoHeight;
@@ -89,6 +105,7 @@ public final class MainActivity extends Activity {
     private boolean menuLongPressTriggered;
     private boolean menuKeyTracking;
     private boolean h264FallbackAttempted;
+    private boolean stoppedInBackground;
     private int loadGeneration;
     private int playGeneration;
 
@@ -113,6 +130,48 @@ public final class MainActivity extends Activity {
         quickQualityButton = (Button) findViewById(R.id.quick_quality_button);
         quickAspectButton = (Button) findViewById(R.id.quick_aspect_button);
         quickSettingsButton = (Button) findViewById(R.id.quick_settings_button);
+
+        videoView.initializePlayer(new PlayerCallbacks() {
+            @Override
+            public void onVideoSizeChanged(int width, int height) {
+                currentVideoWidth = width;
+                currentVideoHeight = height;
+                uiHandler.removeCallbacks(checkVideoRenderedRunnable);
+                updatePlayingStatusText();
+            }
+
+            @Override
+            public void onReady() {
+                updatePlayingStatusText();
+                resetAutoHideTimer();
+                if (playingChannel != null
+                        && playingChannel.isMiguDirect()
+                        && activeQualitySnapshot == AppPreferences.QUALITY_UHD
+                        && (currentVideoWidth <= 0 || currentVideoHeight <= 0)) {
+                    uiHandler.removeCallbacks(checkVideoRenderedRunnable);
+                    uiHandler.postDelayed(checkVideoRenderedRunnable, VIDEO_CHECK_DELAY_MS);
+                }
+            }
+
+            @Override
+            public void onError() {
+                uiHandler.removeCallbacks(checkVideoRenderedRunnable);
+                if (playingChannel != null && playingChannel.isMiguDirect()) {
+                    MiguLiveLoader.invalidateCache(playingChannel.miguPid);
+                    if (!h264FallbackAttempted
+                            && activeQualitySnapshot == AppPreferences.QUALITY_UHD) {
+                        h264FallbackAttempted = true;
+                        playResolvedChannel(playingChannel, AppPreferences.QUALITY_HD);
+                        return;
+                    }
+                }
+                statusView.setText(R.string.play_failed);
+                if (quickBar.getVisibility() != View.VISIBLE) {
+                    infoBar.setVisibility(View.VISIBLE);
+                }
+                resetAutoHideTimer();
+            }
+        });
 
         selectedSource = AppPreferences.getSelectedSource(this);
         setDisplayMode(AppPreferences.getDisplayMode(this));
@@ -174,39 +233,6 @@ public final class MainActivity extends Activity {
             }
         });
 
-        videoView.setOnPreparedListener(new MediaPlayer.OnPreparedListener() {
-            @Override
-            public void onPrepared(MediaPlayer mediaPlayer) {
-                currentVideoWidth = mediaPlayer.getVideoWidth();
-                currentVideoHeight = mediaPlayer.getVideoHeight();
-                videoView.setVideoDimensions(currentVideoWidth, currentVideoHeight);
-                mediaPlayer.start();
-                updatePlayingStatusText();
-                resetAutoHideTimer();
-            }
-        });
-        videoView.setOnErrorListener(new MediaPlayer.OnErrorListener() {
-            @Override
-            public boolean onError(MediaPlayer mediaPlayer, int what, int extra) {
-                if (playingChannel != null && playingChannel.isMiguDirect()) {
-                    MiguLiveLoader.invalidateCache(playingChannel.miguPid);
-                    if (!h264FallbackAttempted
-                            && (selectedQuality == AppPreferences.QUALITY_AUTO
-                                || selectedQuality == AppPreferences.QUALITY_UHD)) {
-                        h264FallbackAttempted = true;
-                        playResolvedChannel(playingChannel, AppPreferences.QUALITY_HD);
-                        return true;
-                    }
-                }
-                statusView.setText(R.string.play_failed);
-                if (quickBar.getVisibility() != View.VISIBLE) {
-                    infoBar.setVisibility(View.VISIBLE);
-                }
-                resetAutoHideTimer();
-                return true;
-            }
-        });
-
         loadChannels(false);
         checkForUpdateSilently();
     }
@@ -242,8 +268,10 @@ public final class MainActivity extends Activity {
             setVideoQuality(latestQuality);
         }
         if (sourceChanged) {
+            stoppedInBackground = false;
             loadChannels(true);
         } else if (qualityChanged && playingChannel != null) {
+            stoppedInBackground = false;
             replayCurrentChannel();
         }
         resetAutoHideTimer();
@@ -523,10 +551,13 @@ public final class MainActivity extends Activity {
 
     private void playResolvedChannel(final Channel channel, final int qualitySnapshot) {
         playingChannel = channel;
+        activeQualitySnapshot = qualitySnapshot;
         currentVideoWidth = 0;
         currentVideoHeight = 0;
+        stoppedInBackground = false;
         final int generation = ++playGeneration;
 
+        uiHandler.removeCallbacks(checkVideoRenderedRunnable);
         AppPreferences.get(this).edit()
                 .putString(AppPreferences.LAST_CHANNEL_URL_KEY, channel.url)
                 .putString(AppPreferences.LAST_CHANNEL_NAME_KEY, channel.name)
@@ -535,7 +566,7 @@ public final class MainActivity extends Activity {
             infoBar.setVisibility(View.VISIBLE);
         }
         quickBarTitleView.setText(getString(R.string.playing, channel.name));
-        videoView.stopPlayback();
+        videoView.stopStream();
         resetAutoHideTimer();
 
         if (channel.isMiguDirect()) {
@@ -564,7 +595,9 @@ public final class MainActivity extends Activity {
                         return;
                     }
                     statusView.setText(getString(R.string.playing, channel.name));
-                    startVideoPlayback(resolvedUrl, channel.buildHeaders());
+                    Map<String, String> headers = new HashMap<String, String>();
+                    headers.put("User-Agent", MiguLiveLoader.ANDROID_USER_AGENT);
+                    startVideoPlayback(resolvedUrl, headers);
                 }
             }.executeOnExecutor(AsyncTask.THREAD_POOL_EXECUTOR);
         } else {
@@ -574,17 +607,11 @@ public final class MainActivity extends Activity {
     }
 
     private void startVideoPlayback(String playUrl, Map<String, String> headers) {
-        Uri uri = Uri.parse(playUrl);
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP && headers != null) {
-            videoView.setVideoURI(uri, headers);
-        } else {
-            videoView.setVideoURI(uri);
-        }
+        videoView.playStream(playUrl, headers);
         if (channelPanel.getVisibility() != View.VISIBLE
                 && quickBar.getVisibility() != View.VISIBLE) {
             videoView.requestFocus();
         }
-        videoView.start();
     }
 
     private int findSavedChannelPosition() {
@@ -738,8 +765,6 @@ public final class MainActivity extends Activity {
             resetAutoHideTimer();
         }
 
-        // Long-press MENU / GUIDE shows bottom quick bar (resolution & aspect ratio);
-        // short-press toggles the left channel sidebar.
         if (keyCode == KeyEvent.KEYCODE_MENU || keyCode == KeyEvent.KEYCODE_GUIDE) {
             if (action == KeyEvent.ACTION_DOWN) {
                 if (event.getRepeatCount() == 0) {
@@ -772,10 +797,10 @@ public final class MainActivity extends Activity {
         }
 
         if (keyCode == KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE && playingChannel != null) {
-            if (videoView.isPlaying()) {
-                videoView.pause();
+            if (videoView.isPlayingStream()) {
+                videoView.pauseStream();
             } else {
-                videoView.start();
+                videoView.resumeStream();
             }
             if (quickBar.getVisibility() != View.VISIBLE) {
                 infoBar.setVisibility(View.VISIBLE);
@@ -845,6 +870,10 @@ public final class MainActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
+        if (stoppedInBackground && playingChannel != null && !loading) {
+            stoppedInBackground = false;
+            replayCurrentChannel();
+        }
         resetAutoHideTimer();
     }
 
@@ -853,6 +882,7 @@ public final class MainActivity extends Activity {
         super.onPause();
         cancelAutoHideTimer();
         uiHandler.removeCallbacks(menuLongPressRunnable);
+        uiHandler.removeCallbacks(checkVideoRenderedRunnable);
         menuKeyTracking = false;
     }
 
@@ -861,7 +891,17 @@ public final class MainActivity extends Activity {
         super.onStop();
         cancelAutoHideTimer();
         uiHandler.removeCallbacks(menuLongPressRunnable);
+        uiHandler.removeCallbacks(checkVideoRenderedRunnable);
         ++playGeneration;
-        videoView.stopPlayback();
+        videoView.stopStream();
+        if (playingChannel != null) {
+            stoppedInBackground = true;
+        }
+    }
+
+    @Override
+    protected void onDestroy() {
+        super.onDestroy();
+        videoView.releasePlayer();
     }
 }

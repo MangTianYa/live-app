@@ -67,7 +67,7 @@
         <item>4:3</item>
     </string-array>
     <string-array name="video_qualities">
-        <item>最高画质（默认）</item>
+        <item>最高画质（H.264 推荐）</item>
         <item>超清（HEVC）</item>
         <item>高清（H.264）</item>
         <item>标清（流畅）</item>

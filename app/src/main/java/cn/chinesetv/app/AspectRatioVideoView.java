@@ -1,9 +1,15 @@
 package cn.chinesetv.app;
 
 import android.content.Context;
+import android.media.AudioManager;
+import android.media.MediaPlayer;
+import android.net.Uri;
+import android.os.Build;
 import android.util.AttributeSet;
 import android.view.View;
 import android.widget.VideoView;
+
+import java.util.Map;
 
 public final class AspectRatioVideoView extends VideoView {
     static final int MODE_FIT = 0;
@@ -28,12 +34,102 @@ public final class AspectRatioVideoView extends VideoView {
         super(context, attrs, defStyleAttr);
     }
 
+    void initializePlayer(final PlayerCallbacks callbacks) {
+        setOnPreparedListener(new MediaPlayer.OnPreparedListener() {
+            @Override
+            public void onPrepared(MediaPlayer mediaPlayer) {
+                try {
+                    mediaPlayer.setAudioStreamType(AudioManager.STREAM_MUSIC);
+                    mediaPlayer.setVolume(1.0f, 1.0f);
+                } catch (Exception ignored) {
+                }
+                selectBestAudioTrack(mediaPlayer);
+                int w = mediaPlayer.getVideoWidth();
+                int h = mediaPlayer.getVideoHeight();
+                if (w > 0 && h > 0) {
+                    setVideoDimensions(w, h);
+                    if (callbacks != null) {
+                        callbacks.onVideoSizeChanged(w, h);
+                    }
+                }
+                mediaPlayer.start();
+                if (callbacks != null) {
+                    callbacks.onReady();
+                }
+            }
+        });
+        setOnErrorListener(new MediaPlayer.OnErrorListener() {
+            @Override
+            public boolean onError(MediaPlayer mediaPlayer, int what, int extra) {
+                if (callbacks != null) {
+                    callbacks.onError();
+                }
+                return true;
+            }
+        });
+    }
+
+    private static void selectBestAudioTrack(MediaPlayer mediaPlayer) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.JELLY_BEAN) {
+            return;
+        }
+        try {
+            MediaPlayer.TrackInfo[] tracks = mediaPlayer.getTrackInfo();
+            if (tracks == null) {
+                return;
+            }
+            for (int i = 0; i < tracks.length; i++) {
+                if (tracks[i] != null
+                        && tracks[i].getTrackType() == MediaPlayer.TrackInfo.MEDIA_TRACK_TYPE_AUDIO) {
+                    mediaPlayer.selectTrack(i);
+                    return;
+                }
+            }
+        } catch (Exception ignored) {
+            // Some legacy MediaPlayer builds do not support track selection on HLS.
+        }
+    }
+
+    void playStream(String playUrl, Map<String, String> headers) {
+        Uri uri = Uri.parse(playUrl);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP
+                && headers != null && !headers.isEmpty()) {
+            setVideoURI(uri, headers);
+        } else {
+            setVideoURI(uri);
+        }
+        start();
+    }
+
+    boolean isPlayingStream() {
+        return isPlaying();
+    }
+
+    void pauseStream() {
+        pause();
+    }
+
+    void resumeStream() {
+        start();
+    }
+
+    void stopStream() {
+        stopPlayback();
+    }
+
+    void releasePlayer() {
+        stopPlayback();
+    }
+
     void setDisplayMode(int mode) {
         displayMode = mode;
         requestLayout();
     }
 
     void setVideoDimensions(int width, int height) {
+        if (videoWidth == width && videoHeight == height) {
+            return;
+        }
         videoWidth = width;
         videoHeight = height;
         requestLayout();
