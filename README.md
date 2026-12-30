@@ -31,7 +31,7 @@ APK 输出到 `app\build\outputs\apk\debug\app-debug.apk`。
 
 ## 自动构建与发布
 
-- `构建并发布 Release`（`.github/workflows/release.yml`）：推送到 `main` 分支或手动运行时，自动使用仓库签名密钥编译 Release APK，生成详细的中文更新日志（结合 `CHANGELOG.md`、提交记录、文件变更统计及 SHA-256 校验值），并自动创建或更新对应的 GitHub Release。
+- `构建并发布 Release`（`.github/workflows/release.yml`）：推送到 `main` 分支或手动运行时，自动检测并递增 `app/build.gradle` 中的 `versionName` 与 `versionCode`（默认 `auto` 模式：若当前版本标签已发布则自动递增修订号并将版本号回写提交至 `main`；手动触发还支持 `patch` / `minor` / `major` / `none` 策略），随后编译签名 Release APK，生成中文更新日志与 SHA-256 校验值并发布至 GitHub Releases。
 
 ## 说明
 
