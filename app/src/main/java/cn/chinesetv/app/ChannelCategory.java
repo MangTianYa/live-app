@@ -97,7 +97,9 @@ final class ChannelCategory {
             return false;
         }
         String cleanName = stripBracketTags(name);
-        return cleanName.contains("深圳都市");
+        return cleanName.contains("深圳都市")
+                || cleanName.contains("深圳电视剧")
+                || cleanName.contains("深圳移动");
     }
 
     static boolean isShenzhen(Channel channel) {
@@ -195,17 +197,14 @@ final class ChannelCategory {
         if ("深圳直播".equals(dedupeKey)) {
             return 1;
         }
-        if ("深圳电视剧".equals(dedupeKey)) {
+        if ("深圳少儿".equals(dedupeKey)) {
             return 2;
         }
-        if ("深圳少儿".equals(dedupeKey)) {
+        if ("深圳财经生活".equals(dedupeKey)) {
             return 3;
         }
-        if ("深圳财经生活".equals(dedupeKey)) {
-            return 4;
-        }
         if (dedupeKey.startsWith("深圳") || dedupeKey.startsWith("深视")) {
-            return 5;
+            return 4;
         }
         if ("广东卫视".equals(dedupeKey)) {
             return 7;
