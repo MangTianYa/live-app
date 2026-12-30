@@ -10,7 +10,6 @@ import android.os.AsyncTask;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
-import android.os.SystemClock;
 import android.text.Editable;
 import android.text.TextWatcher;
 import android.util.DisplayMetrics;
@@ -34,10 +33,8 @@ import android.widget.TextView;
 
 import java.util.ArrayList;
 import java.util.HashMap;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 
 public final class MainActivity extends Activity {
     private static final int SWIPE_DISTANCE_DP = 64;
@@ -45,7 +42,8 @@ public final class MainActivity extends Activity {
     private static final int REQUEST_SETTINGS = 1001;
     private static final long OVERLAY_AUTO_HIDE_MS = 5000L;
     private static final long MENU_LONG_PRESS_MS = 550L;
-    private static final long TRIPLE_TAP_INTERVAL_MS = 550L;
+    private static final long FAST_SCROLL_DELAY_MS = 350L;
+    private static final long FAST_SCROLL_INTERVAL_MS = 85L;
     private static final long VIDEO_CHECK_DELAY_MS = 2500L;
 
     private final List<Channel> allChannels = new ArrayList<Channel>();
@@ -69,6 +67,62 @@ public final class MainActivity extends Activity {
         public void run() {
             menuLongPressTriggered = true;
             showQuickBar(true);
+        }
+    };
+
+    private final Runnable fastScrollStartRunnable = new Runnable() {
+        @Override
+        public void run() {
+            if (isFinishing()
+                    || channelPanel.getVisibility() != View.VISIBLE
+                    || !channelList.hasFocus()
+                    || fastScrollDirection == 0
+                    || visibleChannels.isEmpty()) {
+                stopFastScroll();
+                return;
+            }
+            fastScrollActive = true;
+            fastScrollTicks = 0;
+            fastScrollTickRunnable.run();
+        }
+    };
+
+    private final Runnable fastScrollTickRunnable = new Runnable() {
+        @Override
+        public void run() {
+            if (isFinishing()
+                    || !fastScrollActive
+                    || channelPanel.getVisibility() != View.VISIBLE
+                    || fastScrollDirection == 0
+                    || visibleChannels.isEmpty()) {
+                stopFastScroll();
+                return;
+            }
+            int current = channelList.getSelectedItemPosition();
+            if (current == AdapterView.INVALID_POSITION) {
+                current = channelList.getFirstVisiblePosition();
+            }
+            int step = fastScrollTicks < 4 ? 3 : 6;
+            fastScrollTicks++;
+            int lastIndex = visibleChannels.size() - 1;
+            int next = current + fastScrollDirection * step;
+            if (next < 0) {
+                next = 0;
+            } else if (next > lastIndex) {
+                next = lastIndex;
+            }
+            if (next == 0) {
+                channelList.setSelectionFromTop(0, 0);
+            } else {
+                channelList.setSelectionFromTop(next, channelList.getHeight() / 3);
+            }
+            channelList.requestFocus();
+            resetAutoHideTimer();
+            if ((fastScrollDirection < 0 && next <= 0)
+                    || (fastScrollDirection > 0 && next >= lastIndex)) {
+                return;
+            }
+            uiHandler.postDelayed(this, FAST_SCROLL_INTERVAL_MS);
         }
     };
 
@@ -128,9 +182,9 @@ public final class MainActivity extends Activity {
     private int guangdongSyncGeneration;
     private int playGeneration;
     private int activeBackupIndex;
-    private int lastListDpadKey;
-    private int listDpadTapCount;
-    private long lastListDpadTapTimeMs;
+    private int fastScrollDirection;
+    private int fastScrollTicks;
+    private boolean fastScrollActive;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -328,7 +382,7 @@ public final class MainActivity extends Activity {
     }
 
     private void selectCategory(int category) {
-        resetListTripleTap();
+        stopFastScroll();
         if (category < 0 || category >= ChannelCategory.COUNT) {
             category = ChannelCategory.ALL;
         }
@@ -661,6 +715,8 @@ public final class MainActivity extends Activity {
                 activeLoadedSource = result.activeSource;
                 allChannels.clear();
                 allChannels.addAll(result.channels);
+                guangdongSyncReady = false;
+                syncedGuangdongChannels.clear();
                 if (resetCategory) {
                     selectedCategory = ChannelCategory.ALL;
                     updateCategoryTabStyles();
@@ -714,8 +770,8 @@ public final class MainActivity extends Activity {
             @Override
             protected List<Channel> doInBackground(Void... ignored) {
                 try {
-                    return GuangdongChannelSyncer.syncAllSources(
-                            loadedSource, currentSnapshot, forceRefresh);
+                    return GuangdongChannelSyncer.syncCurrentAndExclusive(
+                            currentSnapshot, forceRefresh);
                 } catch (Exception ignoredError) {
                     return null;
                 }
@@ -929,42 +985,9 @@ public final class MainActivity extends Activity {
         visibleChannels.clear();
 
         if (selectedCategory == ChannelCategory.GUANGDONG) {
-            List<Channel> mergedGuangdong = new ArrayList<Channel>();
-            Set<String> seenKeys = new HashSet<String>();
-
-            // 1. Always pin Shenzhen channels at the top of the Guangdong list, unchanged across source switches.
-            if (guangdongSyncReady && !syncedGuangdongChannels.isEmpty()) {
-                for (Channel channel : syncedGuangdongChannels) {
-                    if (!ChannelCategory.isShenzhen(channel)) {
-                        continue;
-                    }
-                    String dedupeKey = ChannelCategory.dedupeKey(channel.name);
-                    if (dedupeKey.length() == 0 || seenKeys.add(dedupeKey)) {
-                        mergedGuangdong.add(channel);
-                    }
-                }
-            }
-            for (Channel pinned : GuangdongChannelSyncer.pinnedShenzhenChannels()) {
-                String dedupeKey = ChannelCategory.dedupeKey(pinned.name);
-                if (dedupeKey.length() == 0 || seenKeys.add(dedupeKey)) {
-                    mergedGuangdong.add(pinned);
-                }
-            }
-
-            // 2. Append remaining deduplicated Guangdong channels (synced across all sources, or current source while syncing).
-            List<Channel> remainderSource = (guangdongSyncReady && !syncedGuangdongChannels.isEmpty())
+            List<Channel> mergedGuangdong = (guangdongSyncReady && !syncedGuangdongChannels.isEmpty())
                     ? syncedGuangdongChannels
-                    : allChannels;
-            for (Channel channel : remainderSource) {
-                if (!ChannelCategory.isGuangdong(channel)) {
-                    continue;
-                }
-                String dedupeKey = ChannelCategory.dedupeKey(channel.name);
-                if (dedupeKey.length() > 0 && !seenKeys.add(dedupeKey)) {
-                    continue;
-                }
-                mergedGuangdong.add(channel);
-            }
+                    : GuangdongChannelSyncer.buildImmediateGuangdongList(allChannels);
 
             for (Channel channel : mergedGuangdong) {
                 if (normalizedQuery.length() == 0
@@ -1019,7 +1042,7 @@ public final class MainActivity extends Activity {
     }
 
     private void showChannelPanel(boolean show) {
-        resetListTripleTap();
+        stopFastScroll();
         if (show) {
             quickBar.setVisibility(View.GONE);
             channelPanel.setVisibility(View.VISIBLE);
@@ -1044,6 +1067,7 @@ public final class MainActivity extends Activity {
     }
 
     private void showQuickBar(boolean show) {
+        stopFastScroll();
         if (show) {
             channelPanel.setVisibility(View.GONE);
             updateInfoBarMargin(false);
@@ -1065,7 +1089,7 @@ public final class MainActivity extends Activity {
     }
 
     private void hideAllOverlays() {
-        resetListTripleTap();
+        stopFastScroll();
         channelPanel.setVisibility(View.GONE);
         quickBar.setVisibility(View.GONE);
         infoBar.setVisibility(View.GONE);
@@ -1091,44 +1115,12 @@ public final class MainActivity extends Activity {
         uiHandler.removeCallbacks(hideAllOverlaysRunnable);
     }
 
-    private void resetListTripleTap() {
-        lastListDpadKey = 0;
-        listDpadTapCount = 0;
-        lastListDpadTapTimeMs = 0L;
-    }
-
-    private void jumpChannelListToEdge(final boolean toTop) {
-        if (visibleChannels.isEmpty()) {
-            return;
-        }
-        final int targetPosition = toTop ? 0 : visibleChannels.size() - 1;
-        hideSoftKeyboard();
-        channelList.requestFocus();
-        if (toTop) {
-            channelList.setSelectionFromTop(0, 0);
-        } else {
-            channelList.setSelection(targetPosition);
-        }
-        channelList.post(new Runnable() {
-            @Override
-            public void run() {
-                if (isFinishing() || visibleChannels.isEmpty()) {
-                    return;
-                }
-                int safeTarget = toTop ? 0 : visibleChannels.size() - 1;
-                if (toTop) {
-                    channelList.setSelectionFromTop(0, 0);
-                } else {
-                    channelList.setSelection(safeTarget);
-                }
-                channelList.requestFocus();
-            }
-        });
-        statusView.setText(toTop ? R.string.jumped_to_top : R.string.jumped_to_bottom);
-        if (quickBar.getVisibility() != View.VISIBLE) {
-            infoBar.setVisibility(View.VISIBLE);
-        }
-        resetAutoHideTimer();
+    private void stopFastScroll() {
+        fastScrollActive = false;
+        fastScrollDirection = 0;
+        fastScrollTicks = 0;
+        uiHandler.removeCallbacks(fastScrollStartRunnable);
+        uiHandler.removeCallbacks(fastScrollTickRunnable);
     }
 
     private void hideSoftKeyboard() {
@@ -1186,6 +1178,43 @@ public final class MainActivity extends Activity {
             return true;
         }
 
+        if (channelPanel.getVisibility() == View.VISIBLE) {
+            boolean isUpKey = (keyCode == KeyEvent.KEYCODE_DPAD_UP
+                    || keyCode == KeyEvent.KEYCODE_CHANNEL_UP);
+            boolean isDownKey = (keyCode == KeyEvent.KEYCODE_DPAD_DOWN
+                    || keyCode == KeyEvent.KEYCODE_CHANNEL_DOWN);
+            if (isUpKey || isDownKey) {
+                if (action == KeyEvent.ACTION_UP) {
+                    boolean wasFastScrolling = fastScrollActive;
+                    stopFastScroll();
+                    return wasFastScrolling || super.dispatchKeyEvent(event);
+                }
+                if (action == KeyEvent.ACTION_DOWN) {
+                    boolean listFocused = channelList.hasFocus();
+                    int direction = isUpKey ? -1 : 1;
+                    if (event.getRepeatCount() == 0) {
+                        stopFastScroll();
+                        if (listFocused && !visibleChannels.isEmpty()) {
+                            fastScrollDirection = direction;
+                            uiHandler.postDelayed(fastScrollStartRunnable, FAST_SCROLL_DELAY_MS);
+                        }
+                        return super.dispatchKeyEvent(event);
+                    }
+                    if (listFocused && !visibleChannels.isEmpty()) {
+                        if (fastScrollDirection != direction) {
+                            stopFastScroll();
+                            fastScrollDirection = direction;
+                            uiHandler.postDelayed(fastScrollStartRunnable, FAST_SCROLL_DELAY_MS);
+                        } else if (!fastScrollActive && event.getRepeatCount() >= 2) {
+                            uiHandler.removeCallbacks(fastScrollStartRunnable);
+                            fastScrollStartRunnable.run();
+                        }
+                        return true;
+                    }
+                }
+            }
+        }
+
         if (action != KeyEvent.ACTION_DOWN || event.getRepeatCount() > 0) {
             return super.dispatchKeyEvent(event);
         }
@@ -1212,34 +1241,8 @@ public final class MainActivity extends Activity {
         }
 
         if (channelPanel.getVisibility() == View.VISIBLE) {
+            stopFastScroll();
             View focused = getCurrentFocus();
-            boolean isUpKey = (keyCode == KeyEvent.KEYCODE_DPAD_UP
-                    || keyCode == KeyEvent.KEYCODE_CHANNEL_UP);
-            boolean isDownKey = (keyCode == KeyEvent.KEYCODE_DPAD_DOWN
-                    || keyCode == KeyEvent.KEYCODE_CHANNEL_DOWN);
-            if (isUpKey || isDownKey) {
-                if (!visibleChannels.isEmpty()) {
-                    int normalizedDir = isUpKey ? KeyEvent.KEYCODE_DPAD_UP : KeyEvent.KEYCODE_DPAD_DOWN;
-                    long now = SystemClock.uptimeMillis();
-                    if (normalizedDir == lastListDpadKey
-                            && now - lastListDpadTapTimeMs <= TRIPLE_TAP_INTERVAL_MS) {
-                        listDpadTapCount++;
-                    } else {
-                        lastListDpadKey = normalizedDir;
-                        listDpadTapCount = 1;
-                    }
-                    lastListDpadTapTimeMs = now;
-                    if (listDpadTapCount >= 3) {
-                        resetListTripleTap();
-                        jumpChannelListToEdge(isUpKey);
-                        return true;
-                    }
-                } else {
-                    resetListTripleTap();
-                }
-                return super.dispatchKeyEvent(event);
-            }
-            resetListTripleTap();
             if (keyCode == KeyEvent.KEYCODE_DPAD_LEFT || keyCode == KeyEvent.KEYCODE_DPAD_RIGHT) {
                 if (focused != searchView
                         && focused != displayModeButton
@@ -1305,6 +1308,7 @@ public final class MainActivity extends Activity {
     protected void onPause() {
         super.onPause();
         saveLastPlayedChannel(false);
+        stopFastScroll();
         cancelAutoHideTimer();
         uiHandler.removeCallbacks(menuLongPressRunnable);
         uiHandler.removeCallbacks(checkVideoRenderedRunnable);
@@ -1315,6 +1319,7 @@ public final class MainActivity extends Activity {
     protected void onStop() {
         super.onStop();
         saveLastPlayedChannel(true);
+        stopFastScroll();
         cancelAutoHideTimer();
         uiHandler.removeCallbacks(menuLongPressRunnable);
         uiHandler.removeCallbacks(checkVideoRenderedRunnable);

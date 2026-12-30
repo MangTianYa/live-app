@@ -1,5 +1,7 @@
 package cn.chinesetv.app;
 
+import android.os.Build;
+
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
 import java.net.HttpURLConnection;
@@ -25,21 +27,21 @@ final class GuangdongChannelSyncer {
     private static final long CACHE_TTL_MS = 15L * 60L * 1000L;
     private static final int PROBE_CONNECT_TIMEOUT_MS = 2500;
     private static final int PROBE_READ_TIMEOUT_MS = 3000;
-    private static final int MAX_PROBE_CANDIDATES_PER_CHANNEL = 6;
+    private static final int MAX_PROBE_CANDIDATES_PER_CHANNEL = 4;
     private static final int MAX_BACKUPS_PER_CHANNEL = 3;
     private static final int MAX_PROBE_REDIRECTS = 3;
     private static final int MIN_TS_SEGMENT_BYTES = 1024;
-    private static final int SEGMENT_SPEED_SAMPLE_BYTES = 262144; // 256 KB throughput sample
-    private static final long SOURCE_FETCH_TIMEOUT_MS = 10000L;
-    private static final long PROBE_TASK_TIMEOUT_MS = 6000L;
+    private static final int SEGMENT_SPEED_SAMPLE_BYTES = 131072; // 128 KB throughput sample
+    private static final long SOURCE_FETCH_TIMEOUT_MS = 8000L;
+    private static final long PROBE_TASK_TIMEOUT_MS = 5000L;
 
     private static final Pattern NUMERIC_IPV4_HOST_PATTERN =
             Pattern.compile("^https?://\\d+\\.\\d+\\.\\d+\\.\\d+(:\\d+)?(/|$)");
     private static final Pattern EXTINF_DURATION_PATTERN =
             Pattern.compile("#EXTINF:([0-9]+(?:\\.[0-9]+)?)");
 
-    // Daily auto-tested supplemental feeds rich in Guangdong, Guangzhou & Shenzhen channels.
-    private static final String[][] SUPPLEMENTAL_GUANGDONG_FEEDS = new String[][] {
+    // Dedicated Guangdong exclusive remote playlists (supplementing built-in verified channels).
+    private static final String[][] EXCLUSIVE_GUANGDONG_FEEDS = new String[][] {
             {
                     "https://gh-proxy.com/https://raw.githubusercontent.com/fang-muse/fang-tv/main/fang-tv.txt",
                     "https://hk.gh-proxy.org/https://raw.githubusercontent.com/fang-muse/fang-tv/main/fang-tv.txt",
@@ -47,30 +49,26 @@ final class GuangdongChannelSyncer {
                     "https://raw.githubusercontent.com/fang-muse/fang-tv/main/fang-tv.txt"
             },
             {
-                    "https://gh-proxy.com/https://raw.githubusercontent.com/CCSH/IPTV/main/live.m3u",
-                    "https://hk.gh-proxy.org/https://raw.githubusercontent.com/CCSH/IPTV/main/live.m3u",
-                    "https://gh-proxy.org/https://raw.githubusercontent.com/CCSH/IPTV/main/live.m3u",
-                    "https://raw.githubusercontent.com/CCSH/IPTV/main/live.m3u"
-            },
-            {
-                    "https://gh-proxy.com/https://raw.githubusercontent.com/CCSH/IPTV/main/others.txt",
-                    "https://hk.gh-proxy.org/https://raw.githubusercontent.com/CCSH/IPTV/main/others.txt",
-                    "https://gh-proxy.org/https://raw.githubusercontent.com/CCSH/IPTV/main/others.txt",
-                    "https://raw.githubusercontent.com/CCSH/IPTV/main/others.txt"
+                    "https://gh-proxy.com/https://raw.githubusercontent.com/1115yt/iptv-4k-gd-gz/main/m3u/gd-gz-all.m3u",
+                    "https://hk.gh-proxy.org/https://raw.githubusercontent.com/1115yt/iptv-4k-gd-gz/main/m3u/gd-gz-all.m3u",
+                    "https://gh-proxy.org/https://raw.githubusercontent.com/1115yt/iptv-4k-gd-gz/main/m3u/gd-gz-all.m3u",
+                    "https://raw.githubusercontent.com/1115yt/iptv-4k-gd-gz/main/m3u/gd-gz-all.m3u"
             }
     };
 
     private static final Object CACHE_LOCK = new Object();
-    private static List<Channel> cachedChannels;
+    private static List<Channel> cachedExclusiveChannels;
     private static long cacheExpiresAt;
 
     private static final class Candidate {
         final Channel channel;
         final int staticScore;
+        final boolean fromTrustedSource;
 
-        Candidate(Channel channel, int staticScore) {
+        Candidate(Channel channel, int staticScore, boolean fromTrustedSource) {
             this.channel = channel;
             this.staticScore = staticScore;
+            this.fromTrustedSource = fromTrustedSource;
         }
     }
 
@@ -121,121 +119,187 @@ final class GuangdongChannelSyncer {
     private GuangdongChannelSyncer() {
     }
 
-    static List<Channel> getCached() {
-        synchronized (CACHE_LOCK) {
-            if (cachedChannels != null && System.currentTimeMillis() < cacheExpiresAt) {
-                return new ArrayList<Channel>(cachedChannels);
-            }
-            return null;
-        }
-    }
-
     static void clearCache() {
         synchronized (CACHE_LOCK) {
-            cachedChannels = null;
+            cachedExclusiveChannels = null;
             cacheExpiresAt = 0L;
         }
     }
 
-    static List<Channel> syncAllSources(PlaylistSource alreadyLoadedSource,
-                                        List<Channel> alreadyLoadedChannels,
-                                        boolean forceRefresh) {
-        if (!forceRefresh) {
-            List<Channel> cached = getCached();
-            if (cached != null && !cached.isEmpty()) {
-                return cached;
-            }
+    /**
+     * Source-independent pinned Shenzhen channels fixed at the top of the Guangdong category.
+     * Uses Android 4.0-compatible plain HTTP primaries where supported, with multi-route backups.
+     */
+    static List<Channel> pinnedShenzhenChannels() {
+        List<Channel> pinned = new ArrayList<Channel>();
+        pinned.add(new Channel(
+                "深圳卫视4K",
+                "http://livepull-tcyzb.sztv.com.cn/4KBack.m3u8",
+                "广东").withBackups(new Channel[] {
+                        new Channel("深圳卫视", "http://yncbn.ks-cdn.gitv.tv/gitv_live/G_SHENZHEN-HQ/G_SHENZHEN-HQ.m3u8", "广东"),
+                        new Channel("深圳卫视4K", "https://shangyan-livod-cdn.cmsrict.com/gitv_live/G_SHENZHEN-HQ/G_SHENZHEN-HQ.m3u8", "广东"),
+                        new Channel("深圳卫视", "http://107.150.60.122/live/szwshd.m3u8", "广东")
+                }));
+        pinned.add(new Channel(
+                "深圳直播（第一现场）",
+                "http://livepull-tcyzb.sztv.com.cn/live/YSZ_regularlive.m3u8",
+                "广东").withBackups(new Channel[] {
+                        new Channel("深圳直播（第一现场）", "https://livepull-tcyzb.sztv.com.cn/live/YSZ_regularlive.m3u8", "广东")
+                }));
+        pinned.add(new Channel(
+                "深圳少儿频道",
+                "http://173.208.212.130:8181/720p/gdszse.m3u8",
+                "广东").withBackups(new Channel[] {
+                        new Channel("深圳少儿频道", "http://107.150.60.122/live/gdszse.m3u8", "广东"),
+                        new Channel("深圳少儿频道", "http://38.75.136.137:98/gslb/dsdqbv/gdszse.m3u8?auth=test20251009", "广东")
+                }));
+        return pinned;
+    }
+
+    /**
+     * Built-in verified smooth Guangdong exclusive channels (with Android 4.0 HTTP primaries
+     * where available, plus HTTPS/Migu backups) available immediately even before network sync.
+     */
+    static List<Channel> builtInExclusiveGuangdongChannels() {
+        List<Channel> list = new ArrayList<Channel>();
+        boolean legacyTls = Build.VERSION.SDK_INT < Build.VERSION_CODES.LOLLIPOP;
+
+        // Provincial core channels (Migu direct + HTTPS/HTTP backups)
+        list.add(Channel.forMigu("广东卫视", "608831231", "广东").withBackups(new Channel[] {
+                new Channel("广东卫视", "https://37rgxrlbwv370sk6f1s.traesite.cn/gdtv/gdws.m3u8", "广东")
+        }));
+        list.add(Channel.forMigu("大湾区卫视", "608917627", "广东").withBackups(new Channel[] {
+                new Channel("大湾区卫视", "https://37rgxrlbwv370sk6f1s.traesite.cn/gdtv/nfws.m3u8", "广东")
+        }));
+        list.add(Channel.forMigu("广东珠江频道", "639731952", "广东").withBackups(new Channel[] {
+                new Channel("广东珠江频道", "http://38.75.136.137:98/gslb/dsdqpub/gdzj.m3u8?auth=testpub", "广东"),
+                new Channel("广东珠江频道", "https://37rgxrlbwv370sk6f1s.traesite.cn/gdtv/gdzj.m3u8", "广东")
+        }));
+        list.add(Channel.forMigu("南方影视", "614961829", "广东").withBackups(new Channel[] {
+                new Channel("南方影视", "https://37rgxrlbwv370sk6f1s.traesite.cn/gdtv/gdys.m3u8", "广东")
+        }));
+        list.add(Channel.forMigu("嘉佳卡通", "614952364", "广东").withBackups(new Channel[] {
+                new Channel("嘉佳卡通", "https://37rgxrlbwv370sk6f1s.traesite.cn/gdtv/jjkt.m3u8", "广东")
+        }));
+
+        // Guangdong Sports & News: prefer HTTP on Android 4.x, HTTPS on Android 5.0+
+        if (legacyTls) {
+            list.add(new Channel("广东体育", "http://38.75.136.137:98/gslb/dsdqpub/gdty.m3u8?auth=testpub", "广东")
+                    .withBackups(new Channel[] {
+                            new Channel("广东体育", "https://37rgxrlbwv370sk6f1s.traesite.cn/gdtv/gdty.m3u8", "广东")
+                    }));
+            list.add(new Channel("广东新闻", "http://38.75.136.137:98/gslb/dsdqpub/gdxw.m3u8?auth=testpub", "广东")
+                    .withBackups(new Channel[] {
+                            new Channel("广东新闻", "https://37rgxrlbwv370sk6f1s.traesite.cn/gdtv/xwpd.m3u8", "广东")
+                    }));
+        } else {
+            list.add(new Channel("广东体育", "https://37rgxrlbwv370sk6f1s.traesite.cn/gdtv/gdty.m3u8", "广东")
+                    .withBackups(new Channel[] {
+                            new Channel("广东体育", "http://38.75.136.137:98/gslb/dsdqpub/gdty.m3u8?auth=testpub", "广东")
+                    }));
+            list.add(new Channel("广东新闻", "https://37rgxrlbwv370sk6f1s.traesite.cn/gdtv/xwpd.m3u8", "广东")
+                    .withBackups(new Channel[] {
+                            new Channel("广东新闻", "http://38.75.136.137:98/gslb/dsdqpub/gdxw.m3u8?auth=testpub", "广东")
+                    }));
         }
 
-        ExecutorService pool = Executors.newFixedThreadPool(6);
+        // Guangzhou & Dongguan official plain-HTTP streams (work smoothly on Android 4.0-15!)
+        list.add(new Channel("广州综合", "http://tencentplaybusiness.gztv.com/live/zonghes.m3u8", "广东")
+                .withBackups(new Channel[] {
+                        new Channel("广州综合", "https://tencentplaybusiness.gztv.com/live/zonghes.m3u8", "广东")
+                }));
+        list.add(new Channel("广州新闻", "http://tencentplaybusiness.gztv.com/live/xinwen.m3u8", "广东")
+                .withBackups(new Channel[] {
+                        new Channel("广州新闻", "https://tencentplaybusiness.gztv.com/live/xinwen.m3u8", "广东")
+                }));
+        list.add(new Channel("广州南国都市", "http://tencentplaybusiness.gztv.com/live/nanguodushi.m3u8", "广东")
+                .withBackups(new Channel[] {
+                        new Channel("广州南国都市", "https://tencentplaybusiness.gztv.com/live/nanguodushi.m3u8", "广东")
+                }));
+        list.add(new Channel("东莞新闻综合", "http://stream.sun0769.com/dgrtv1/mp4tv1_800/index.m3u8", "广东")
+                .withBackups(new Channel[] {
+                        new Channel("东莞新闻综合", "https://stream.sun0769.com/dgrtv1/mp4tv1_800/index.m3u8", "广东")
+                }));
+
+        // Additional Guangdong TV HTTPS channels (Android 5.0+ natively, also included as exclusive)
+        if (!legacyTls) {
+            list.add(new Channel("广东民生", "https://37rgxrlbwv370sk6f1s.traesite.cn/gdtv/gdgg.m3u8", "广东"));
+            list.add(new Channel("广东少儿", "https://37rgxrlbwv370sk6f1s.traesite.cn/gdtv/gdse.m3u8", "广东"));
+            list.add(new Channel("广东4K超高清", "https://37rgxrlbwv370sk6f1s.traesite.cn/gdtv/gdzy.m3u8", "广东"));
+            list.add(new Channel("广东移动", "https://37rgxrlbwv370sk6f1s.traesite.cn/gdtv/ydpd.m3u8", "广东"));
+        }
+        return list;
+    }
+
+    /**
+     * Immediate synchronous merge for instant UI rendering:
+     * pinned Shenzhen + current active source's Guangdong channels + built-in Guangdong exclusive channels.
+     */
+    static List<Channel> buildImmediateGuangdongList(List<Channel> currentSourceChannels) {
+        Map<String, List<Candidate>> grouped = new LinkedHashMap<String, List<Candidate>>();
+        Map<String, Set<String>> seenUrlsByKey = new LinkedHashMap<String, Set<String>>();
+
+        collectGuangdongCandidates(pinnedShenzhenChannels(), 0, true, grouped, seenUrlsByKey);
+        if (currentSourceChannels != null) {
+            collectGuangdongCandidates(currentSourceChannels, 1, true, grouped, seenUrlsByKey);
+        }
+        collectGuangdongCandidates(builtInExclusiveGuangdongChannels(), 2, true, grouped, seenUrlsByKey);
+
+        List<RankedChannel> ranked = new ArrayList<RankedChannel>();
+        for (Map.Entry<String, List<Candidate>> entry : grouped.entrySet()) {
+            List<Candidate> candidates = entry.getValue();
+            if (candidates.isEmpty()) {
+                continue;
+            }
+            sortCandidates(candidates);
+            ranked.add(new RankedChannel(
+                    entry.getKey(),
+                    attachStaticBackups(candidates),
+                    candidates.get(0).staticScore));
+        }
+        return sortAndExtract(ranked);
+    }
+
+    /**
+     * Syncs the Guangdong category by combining:
+     *   1) Current active playback source's Guangdong channels (always preserved)
+     *   2) Pinned Shenzhen channels (always fixed at top across source switches)
+     *   3) Dedicated Guangdong exclusive live sources (built-in + remote Guangdong feeds)
+     * Never discards current-source or built-in exclusive channels if a probe fails (e.g. TLS on Android 4.0).
+     */
+    static List<Channel> syncCurrentAndExclusive(List<Channel> currentSourceChannels,
+                                                 boolean forceRefresh) {
+        ExecutorService pool = Executors.newFixedThreadPool(4);
         try {
             Map<String, List<Candidate>> grouped = new LinkedHashMap<String, List<Candidate>>();
             Map<String, Set<String>> seenUrlsByKey = new LinkedHashMap<String, Set<String>>();
 
-            // Seed verified smooth (>= 4x realtime, H.264 + AAC) Guangdong/Guangzhou/Shenzhen streams.
-            collectGuangdongCandidates(
-                    verifiedSmoothSeeds(),
-                    1,
-                    grouped,
-                    seenUrlsByKey);
+            // 1. Pinned Shenzhen channels (highest priority, fixed across all sources)
+            collectGuangdongCandidates(pinnedShenzhenChannels(), 0, true, grouped, seenUrlsByKey);
 
-            // Submit concurrent fetches for all auto-candidate remote sources not already loaded.
-            List<Integer> sourcePriorities = new ArrayList<Integer>();
-            List<Future<List<Channel>>> fetchFutures = new ArrayList<Future<List<Channel>>>();
-
-            for (int i = 0; i < PlaylistSource.REMOTE_SOURCES.length; i++) {
-                final PlaylistSource source = PlaylistSource.REMOTE_SOURCES[i];
-                if (!source.autoCandidate) {
-                    continue;
-                }
-                if (alreadyLoadedSource == source && alreadyLoadedChannels != null) {
-                    collectGuangdongCandidates(alreadyLoadedChannels, i, grouped, seenUrlsByKey);
-                    continue;
-                }
-                sourcePriorities.add(Integer.valueOf(i));
-                fetchFutures.add(pool.submit(new Callable<List<Channel>>() {
-                    @Override
-                    public List<Channel> call() {
-                        return M3uLoader.tryLoadSource(source);
-                    }
-                }));
+            // 2. Current active source's Guangdong channels (always preserved)
+            if (currentSourceChannels != null) {
+                collectGuangdongCandidates(currentSourceChannels, 1, true, grouped, seenUrlsByKey);
             }
 
-            // Submit concurrent fetches for supplemental daily-tested Guangdong/Shenzhen feeds.
-            for (int f = 0; f < SUPPLEMENTAL_GUANGDONG_FEEDS.length; f++) {
-                final String[] mirrors = SUPPLEMENTAL_GUANGDONG_FEEDS[f];
-                sourcePriorities.add(Integer.valueOf(PlaylistSource.REMOTE_SOURCES.length + f));
-                fetchFutures.add(pool.submit(new Callable<List<Channel>>() {
-                    @Override
-                    public List<Channel> call() {
-                        return loadGuangdongMirrors(mirrors);
-                    }
-                }));
-            }
+            // 3. Built-in verified Guangdong exclusive channels (always preserved)
+            collectGuangdongCandidates(builtInExclusiveGuangdongChannels(), 2, true, grouped, seenUrlsByKey);
 
-            // Include channels from currently loaded non-auto source (e.g., China Mobile 4K) if selected.
-            if (alreadyLoadedSource != null
-                    && !alreadyLoadedSource.autoCandidate
-                    && alreadyLoadedChannels != null) {
-                collectGuangdongCandidates(
-                        alreadyLoadedChannels,
-                        PlaylistSource.REMOTE_SOURCES.length + SUPPLEMENTAL_GUANGDONG_FEEDS.length,
-                        grouped,
-                        seenUrlsByKey);
-            }
-
-            for (int i = 0; i < fetchFutures.size(); i++) {
-                try {
-                    List<Channel> loaded = fetchFutures.get(i).get(
-                            SOURCE_FETCH_TIMEOUT_MS, TimeUnit.MILLISECONDS);
-                    if (loaded != null) {
-                        collectGuangdongCandidates(
-                                loaded,
-                                sourcePriorities.get(i).intValue(),
-                                grouped,
-                                seenUrlsByKey);
-                    }
-                } catch (Exception ignored) {
-                    // Skip slow or failed source cleanly.
-                }
+            // 4. Remote dedicated Guangdong exclusive feeds (cached 15 min)
+            List<Channel> remoteExclusive = fetchRemoteExclusiveFeeds(pool, forceRefresh);
+            if (remoteExclusive != null && !remoteExclusive.isEmpty()) {
+                collectGuangdongCandidates(remoteExclusive, 3, false, grouped, seenUrlsByKey);
             }
 
             if (grouped.isEmpty()) {
                 return new ArrayList<Channel>();
             }
 
-            // Sort candidates in each deduplicated channel group by static reliability score.
             for (List<Candidate> list : grouped.values()) {
-                Collections.sort(list, new Comparator<Candidate>() {
-                    @Override
-                    public int compare(Candidate a, Candidate b) {
-                        return b.staticScore < a.staticScore ? -1
-                                : (b.staticScore > a.staticScore ? 1 : 0);
-                    }
-                });
+                sortCandidates(list);
             }
 
-            // Probe non-Migu-direct groups concurrently with real segment throughput & AAC checks.
+            // Concurrently probe non-Migu channels to pick fastest smooth route & verified backups.
             Map<String, List<Future<ProbeResult>>> probeFuturesByKey =
                     new LinkedHashMap<String, List<Future<ProbeResult>>>();
             for (Map.Entry<String, List<Candidate>> entry : grouped.entrySet()) {
@@ -258,9 +322,7 @@ final class GuangdongChannelSyncer {
                 probeFuturesByKey.put(key, futures);
             }
 
-            List<RankedChannel> verifiedResults = new ArrayList<RankedChannel>();
-            List<RankedChannel> fallbackResults = new ArrayList<RankedChannel>();
-
+            List<RankedChannel> finalList = new ArrayList<RankedChannel>();
             for (Map.Entry<String, List<Candidate>> entry : grouped.entrySet()) {
                 String key = entry.getKey();
                 List<Candidate> candidates = entry.getValue();
@@ -268,13 +330,10 @@ final class GuangdongChannelSyncer {
                     continue;
                 }
                 Candidate bestStatic = candidates.get(0);
-                fallbackResults.add(new RankedChannel(
-                        key,
-                        attachStaticBackups(candidates),
-                        bestStatic.staticScore));
+                boolean hasTrustedCandidate = hasTrusted(candidates);
 
                 if (bestStatic.channel.isMiguDirect()) {
-                    verifiedResults.add(new RankedChannel(
+                    finalList.add(new RankedChannel(
                             key,
                             attachStaticBackups(candidates),
                             bestStatic.staticScore));
@@ -291,10 +350,11 @@ final class GuangdongChannelSyncer {
                                 liveResults.add(res);
                             }
                         } catch (Exception ignored) {
-                            // Treat timed-out probe as unreachable or stalled.
+                            // Probe timed out or failed.
                         }
                     }
                 }
+
                 if (!liveResults.isEmpty()) {
                     Collections.sort(liveResults, new Comparator<ProbeResult>() {
                         @Override
@@ -305,120 +365,124 @@ final class GuangdongChannelSyncer {
                         }
                     });
                     ProbeResult winner = liveResults.get(0);
-                    int backupCount = Math.min(liveResults.size() - 1, MAX_BACKUPS_PER_CHANNEL);
                     Channel primary = winner.candidate.channel;
-                    if (backupCount > 0) {
-                        Channel[] backups = new Channel[backupCount];
-                        for (int b = 0; b < backupCount; b++) {
-                            backups[b] = liveResults.get(b + 1).candidate.channel;
+                    List<Channel> backups = new ArrayList<Channel>();
+                    Set<String> usedUrls = new HashSet<String>();
+                    usedUrls.add(primary.url);
+                    for (int b = 1; b < liveResults.size() && backups.size() < MAX_BACKUPS_PER_CHANNEL; b++) {
+                        Channel bc = liveResults.get(b).candidate.channel;
+                        if (usedUrls.add(bc.url)) {
+                            backups.add(bc);
                         }
-                        primary = primary.withBackups(backups);
                     }
-                    verifiedResults.add(new RankedChannel(key, primary, winner.finalScore()));
-                }
-            }
-
-            List<RankedChannel> chosen = !verifiedResults.isEmpty() ? verifiedResults : fallbackResults;
-
-            // Guarantee all pinned Shenzhen channels are always present in the Guangdong list
-            // regardless of which playback source is active or any transient probe hiccup.
-            Set<String> presentKeys = new HashSet<String>();
-            for (RankedChannel item : chosen) {
-                presentKeys.add(item.dedupeKey);
-            }
-            for (Channel pinned : pinnedShenzhenChannels()) {
-                String pinnedKey = ChannelCategory.dedupeKey(pinned.name);
-                if (presentKeys.add(pinnedKey)) {
-                    chosen.add(new RankedChannel(pinnedKey, pinned, 110));
-                }
-            }
-
-            Collections.sort(chosen, new Comparator<RankedChannel>() {
-                @Override
-                public int compare(RankedChannel a, RankedChannel b) {
-                    int rankA = ChannelCategory.guangdongSortRank(a.dedupeKey);
-                    int rankB = ChannelCategory.guangdongSortRank(b.dedupeKey);
-                    if (rankA != rankB) {
-                        return rankA < rankB ? -1 : 1;
+                    // Also keep existing static backups from primary if room remains.
+                    if (primary.backups != null) {
+                        for (Channel bc : primary.backups) {
+                            if (backups.size() >= MAX_BACKUPS_PER_CHANNEL) {
+                                break;
+                            }
+                            if (bc != null && usedUrls.add(bc.url)) {
+                                backups.add(bc);
+                            }
+                        }
                     }
-                    if (b.availabilityScore != a.availabilityScore) {
-                        return b.availabilityScore < a.availabilityScore ? -1 : 1;
+                    if (!backups.isEmpty()) {
+                        primary = primary.withBackups(backups.toArray(new Channel[backups.size()]));
                     }
-                    return a.channel.name.compareTo(b.channel.name);
-                }
-            });
-
-            List<Channel> result = new ArrayList<Channel>(chosen.size());
-            for (RankedChannel item : chosen) {
-                result.add(item.channel);
-            }
-
-            if (!result.isEmpty()) {
-                synchronized (CACHE_LOCK) {
-                    cachedChannels = new ArrayList<Channel>(result);
-                    cacheExpiresAt = System.currentTimeMillis() + CACHE_TTL_MS;
+                    finalList.add(new RankedChannel(key, primary, winner.finalScore()));
+                } else if (hasTrustedCandidate) {
+                    // Crucial: NEVER drop channels from the user's current active source or built-in
+                    // exclusive Guangdong/Shenzhen lineup if probing fails (e.g. Android 4.0 TLS).
+                    finalList.add(new RankedChannel(
+                            key,
+                            attachStaticBackups(candidates),
+                            bestStatic.staticScore));
                 }
             }
-            return result;
+
+            return sortAndExtract(finalList);
         } finally {
             pool.shutdownNow();
         }
     }
 
-    /**
-     * Source-independent pinned Shenzhen channels fixed at the top of the Guangdong category.
-     * Each entry carries verified multi-route backups and stays unchanged when switching sources.
-     */
-    static List<Channel> pinnedShenzhenChannels() {
-        List<Channel> pinned = new ArrayList<Channel>();
-        pinned.add(new Channel(
-                "深圳卫视4K",
-                "http://livepull-tcyzb.sztv.com.cn/4KBack.m3u8",
-                "广东").withBackups(new Channel[] {
-                        new Channel("深圳卫视", "http://yncbn.ks-cdn.gitv.tv/gitv_live/G_SHENZHEN-HQ/G_SHENZHEN-HQ.m3u8", "广东"),
-                        new Channel("深圳卫视4K", "https://shangyan-livod-cdn.cmsrict.com/gitv_live/G_SHENZHEN-HQ/G_SHENZHEN-HQ.m3u8", "广东"),
-                        new Channel("深圳卫视", "http://107.150.60.122/live/szwshd.m3u8", "广东")
-                }));
-        pinned.add(new Channel(
-                "深圳直播（第一现场）",
-                "https://livepull-tcyzb.sztv.com.cn/live/YSZ_regularlive.m3u8",
-                "广东"));
-        pinned.add(new Channel(
-                "深圳少儿频道",
-                "http://173.208.212.130:8181/720p/gdszse.m3u8",
-                "广东").withBackups(new Channel[] {
-                        new Channel("深圳少儿频道", "http://107.150.60.122/live/gdszse.m3u8", "广东"),
-                        new Channel("深圳少儿频道", "http://38.75.136.137:98/gslb/dsdqbv/gdszse.m3u8?auth=test20251009", "广东")
-                }));
-        return pinned;
+    private static List<Channel> fetchRemoteExclusiveFeeds(ExecutorService pool, boolean forceRefresh) {
+        if (!forceRefresh) {
+            synchronized (CACHE_LOCK) {
+                if (cachedExclusiveChannels != null && System.currentTimeMillis() < cacheExpiresAt) {
+                    return new ArrayList<Channel>(cachedExclusiveChannels);
+                }
+            }
+        }
+        List<Future<List<Channel>>> futures = new ArrayList<Future<List<Channel>>>();
+        for (int f = 0; f < EXCLUSIVE_GUANGDONG_FEEDS.length; f++) {
+            final String[] mirrors = EXCLUSIVE_GUANGDONG_FEEDS[f];
+            futures.add(pool.submit(new Callable<List<Channel>>() {
+                @Override
+                public List<Channel> call() {
+                    return loadGuangdongMirrors(mirrors);
+                }
+            }));
+        }
+        List<Channel> collected = new ArrayList<Channel>();
+        for (Future<List<Channel>> future : futures) {
+            try {
+                List<Channel> loaded = future.get(SOURCE_FETCH_TIMEOUT_MS, TimeUnit.MILLISECONDS);
+                if (loaded != null) {
+                    collected.addAll(loaded);
+                }
+            } catch (Exception ignored) {
+                // Skip failed remote exclusive feed cleanly.
+            }
+        }
+        if (!collected.isEmpty()) {
+            synchronized (CACHE_LOCK) {
+                cachedExclusiveChannels = new ArrayList<Channel>(collected);
+                cacheExpiresAt = System.currentTimeMillis() + CACHE_TTL_MS;
+            }
+        }
+        return collected;
     }
 
-    private static List<Channel> verifiedSmoothSeeds() {
-        List<Channel> seeds = new ArrayList<Channel>();
-        // Official SZTV direct streams (5.5x - 13.8x realtime, H.264 + AAC)
-        seeds.add(new Channel("深圳卫视4K", "http://livepull-tcyzb.sztv.com.cn/4KBack.m3u8", "广东"));
-        seeds.add(new Channel("深圳直播（第一现场）", "https://livepull-tcyzb.sztv.com.cn/live/YSZ_regularlive.m3u8", "广东"));
-        // Shenzhen Kids (5.2x - 6.5x realtime, H.264 + AAC; excludes catch-all fake 198.204)
-        seeds.add(new Channel("深圳少儿频道", "http://173.208.212.130:8181/720p/gdszse.m3u8", "广东"));
-        seeds.add(new Channel("深圳少儿频道", "http://107.150.60.122/live/gdszse.m3u8", "广东"));
-        seeds.add(new Channel("深圳少儿频道", "http://38.75.136.137:98/gslb/dsdqbv/gdszse.m3u8?auth=test20251009", "广东"));
-        // Official Guangzhou TV HTTPS streams (9.9x - 41.5x realtime, H.264 + AAC, no expiring token)
-        seeds.add(new Channel("广州综合", "https://tencentplaybusiness.gztv.com/live/zonghes.m3u8", "广东"));
-        seeds.add(new Channel("广州新闻", "https://tencentplaybusiness.gztv.com/live/xinwen.m3u8", "广东"));
-        seeds.add(new Channel("广州南国都市", "https://tencentplaybusiness.gztv.com/live/nanguodushi.m3u8", "广东"));
-        // Guangdong TV full HTTPS CDN lineup (4.1x - 19.3x realtime, H.264 + AAC)
-        seeds.add(new Channel("广东体育", "https://37rgxrlbwv370sk6f1s.traesite.cn/gdtv/gdty.m3u8", "广东"));
-        seeds.add(new Channel("广东新闻", "https://37rgxrlbwv370sk6f1s.traesite.cn/gdtv/xwpd.m3u8", "广东"));
-        seeds.add(new Channel("广东民生", "https://37rgxrlbwv370sk6f1s.traesite.cn/gdtv/gdgg.m3u8", "广东"));
-        seeds.add(new Channel("广东少儿", "https://37rgxrlbwv370sk6f1s.traesite.cn/gdtv/gdse.m3u8", "广东"));
-        seeds.add(new Channel("广东4K超高清", "https://37rgxrlbwv370sk6f1s.traesite.cn/gdtv/gdzy.m3u8", "广东"));
-        seeds.add(new Channel("广东移动", "https://37rgxrlbwv370sk6f1s.traesite.cn/gdtv/ydpd.m3u8", "广东"));
-        seeds.add(new Channel("广东珠江频道", "https://37rgxrlbwv370sk6f1s.traesite.cn/gdtv/gdzj.m3u8", "广东"));
-        seeds.add(new Channel("南方影视", "https://37rgxrlbwv370sk6f1s.traesite.cn/gdtv/gdys.m3u8", "广东"));
-        seeds.add(new Channel("嘉佳卡通", "https://37rgxrlbwv370sk6f1s.traesite.cn/gdtv/jjkt.m3u8", "广东"));
-        // Dongguan official HTTPS stream (H.264 + AAC)
-        seeds.add(new Channel("东莞新闻综合", "https://stream.sun0769.com/dgrtv1/mp4tv1_800/index.m3u8", "广东"));
-        return seeds;
+    private static boolean hasTrusted(List<Candidate> candidates) {
+        for (Candidate c : candidates) {
+            if (c.fromTrustedSource) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static void sortCandidates(List<Candidate> list) {
+        Collections.sort(list, new Comparator<Candidate>() {
+            @Override
+            public int compare(Candidate a, Candidate b) {
+                return b.staticScore < a.staticScore ? -1
+                        : (b.staticScore > a.staticScore ? 1 : 0);
+            }
+        });
+    }
+
+    private static List<Channel> sortAndExtract(List<RankedChannel> chosen) {
+        Collections.sort(chosen, new Comparator<RankedChannel>() {
+            @Override
+            public int compare(RankedChannel a, RankedChannel b) {
+                int rankA = ChannelCategory.guangdongSortRank(a.dedupeKey);
+                int rankB = ChannelCategory.guangdongSortRank(b.dedupeKey);
+                if (rankA != rankB) {
+                    return rankA < rankB ? -1 : 1;
+                }
+                if (b.availabilityScore != a.availabilityScore) {
+                    return b.availabilityScore < a.availabilityScore ? -1 : 1;
+                }
+                return a.channel.name.compareTo(b.channel.name);
+            }
+        });
+        List<Channel> result = new ArrayList<Channel>(chosen.size());
+        for (RankedChannel item : chosen) {
+            result.add(item.channel);
+        }
+        return result;
     }
 
     private static List<Channel> loadGuangdongMirrors(String[] mirrors) {
@@ -437,44 +501,73 @@ final class GuangdongChannelSyncer {
 
     private static Channel attachStaticBackups(List<Candidate> candidates) {
         Channel primary = candidates.get(0).channel;
-        int backupCount = Math.min(candidates.size() - 1, MAX_BACKUPS_PER_CHANNEL);
-        if (backupCount <= 0) {
+        List<Channel> backups = new ArrayList<Channel>();
+        Set<String> usedUrls = new HashSet<String>();
+        usedUrls.add(primary.url);
+        if (primary.backups != null) {
+            for (Channel bc : primary.backups) {
+                if (bc != null && usedUrls.add(bc.url) && backups.size() < MAX_BACKUPS_PER_CHANNEL) {
+                    backups.add(bc);
+                }
+            }
+        }
+        for (int i = 1; i < candidates.size() && backups.size() < MAX_BACKUPS_PER_CHANNEL; i++) {
+            Channel bc = candidates.get(i).channel;
+            if (bc != null && usedUrls.add(bc.url)) {
+                backups.add(bc);
+            }
+        }
+        if (backups.isEmpty()) {
             return primary;
         }
-        Channel[] backups = new Channel[backupCount];
-        for (int i = 0; i < backupCount; i++) {
-            backups[i] = candidates.get(i + 1).channel;
-        }
-        return primary.withBackups(backups);
+        return primary.withBackups(backups.toArray(new Channel[backups.size()]));
     }
 
     private static void collectGuangdongCandidates(List<Channel> channels,
-                                                   int sourceIndex,
+                                                   int sourcePriority,
+                                                   boolean fromTrustedSource,
                                                    Map<String, List<Candidate>> grouped,
                                                    Map<String, Set<String>> seenUrlsByKey) {
         for (Channel channel : channels) {
             if (!ChannelCategory.isGuangdong(channel) || isKnownBadHost(channel.url)) {
                 continue;
             }
-            String key = ChannelCategory.dedupeKey(channel.name);
-            if (key.length() == 0) {
-                continue;
+            addCandidate(channel, sourcePriority, fromTrustedSource, grouped, seenUrlsByKey);
+            if (channel.backups != null) {
+                for (Channel backup : channel.backups) {
+                    if (backup != null
+                            && ChannelCategory.isGuangdong(backup)
+                            && !isKnownBadHost(backup.url)) {
+                        addCandidate(backup, sourcePriority + 1, fromTrustedSource, grouped, seenUrlsByKey);
+                    }
+                }
             }
-            Set<String> seenUrls = seenUrlsByKey.get(key);
-            if (seenUrls == null) {
-                seenUrls = new HashSet<String>();
-                seenUrlsByKey.put(key, seenUrls);
-            }
-            if (!seenUrls.add(channel.url)) {
-                continue;
-            }
-            List<Candidate> list = grouped.get(key);
-            if (list == null) {
-                list = new ArrayList<Candidate>();
-                grouped.put(key, list);
-            }
-            list.add(new Candidate(channel, computeStaticScore(channel, sourceIndex)));
         }
+    }
+
+    private static void addCandidate(Channel channel,
+                                     int sourcePriority,
+                                     boolean fromTrustedSource,
+                                     Map<String, List<Candidate>> grouped,
+                                     Map<String, Set<String>> seenUrlsByKey) {
+        String key = ChannelCategory.dedupeKey(channel.name);
+        if (key.length() == 0) {
+            return;
+        }
+        Set<String> seenUrls = seenUrlsByKey.get(key);
+        if (seenUrls == null) {
+            seenUrls = new HashSet<String>();
+            seenUrlsByKey.put(key, seenUrls);
+        }
+        if (!seenUrls.add(channel.url)) {
+            return;
+        }
+        List<Candidate> list = grouped.get(key);
+        if (list == null) {
+            list = new ArrayList<Candidate>();
+            grouped.put(key, list);
+        }
+        list.add(new Candidate(channel, computeStaticScore(channel, sourcePriority), fromTrustedSource));
     }
 
     private static boolean isKnownBadHost(String url) {
@@ -482,16 +575,20 @@ final class GuangdongChannelSyncer {
             return true;
         }
         String lower = url.toLowerCase(Locale.US);
-        // 198.204.228.26 returns a catch-all placeholder loop video even for nonexistent channels.
-        return lower.contains("://198.204.228.26/");
+        // Reject catch-all placeholder loop host & severely bandwidth-throttled home relays.
+        return lower.contains("://198.204.228.26/")
+                || lower.contains("://xhyx.gz.cn:")
+                || lower.contains("://183.11.239.36:")
+                || lower.contains("://120.237.39.10:");
     }
 
-    private static int computeStaticScore(Channel channel, int sourceIndex) {
+    private static int computeStaticScore(Channel channel, int sourcePriority) {
         if (channel.isMiguDirect()) {
-            return 120;
+            return 125;
         }
         String url = channel.url != null ? channel.url : "";
         String lowerUrl = url.toLowerCase(Locale.US);
+        boolean legacyTls = Build.VERSION.SDK_INT < Build.VERSION_CODES.LOLLIPOP;
 
         int score;
         if (lowerUrl.startsWith("http://[") || lowerUrl.startsWith("https://[")) {
@@ -499,7 +596,7 @@ final class GuangdongChannelSyncer {
         } else if (lowerUrl.contains("/tsfile/live/")) {
             score = 30;
         } else if (NUMERIC_IPV4_HOST_PATTERN.matcher(lowerUrl).find()) {
-            score = 50;
+            score = 52;
         } else if (lowerUrl.contains("miguvideo.com")
                 || lowerUrl.contains("sztv.com.cn")
                 || lowerUrl.contains("gztv.com")
@@ -514,17 +611,23 @@ final class GuangdongChannelSyncer {
             score = 65;
         }
 
-        if (lowerUrl.startsWith("https://")) {
+        if (legacyTls) {
+            // Android 4.x lacks TLS 1.2 by default; strongly prefer plain HTTP when available.
+            if (lowerUrl.startsWith("http://")) {
+                score += 18;
+            }
+        } else if (lowerUrl.startsWith("https://")) {
             score += 5;
         }
+
         if (lowerUrl.contains(".m3u8")) {
             score += 5;
         }
         if (lowerUrl.contains("gslbmgsplive.miguvideo.com")) {
             score -= 20;
         }
-        int sourceBonus = Math.max(0, 8 - sourceIndex);
-        return score + sourceBonus;
+        int priorityBonus = Math.max(0, 6 - sourcePriority * 2);
+        return score + priorityBonus;
     }
 
     private static ProbeResult probeCandidate(Candidate candidate) {
@@ -575,8 +678,6 @@ final class GuangdongChannelSyncer {
                 }
             }
 
-            // Measure real download throughput on a 256 KB slice of the actual TS segment and
-            // reject severely throttled relays that cannot sustain >= 1.1x realtime playback bitrate.
             FetchSample segment = fetchSample(
                     segInfo.url, ua, referer, SEGMENT_SPEED_SAMPLE_BYTES, true);
             int totalLatency = (int) Math.max(1L, System.currentTimeMillis() - start);
@@ -609,10 +710,8 @@ final class GuangdongChannelSyncer {
 
         if (segment.totalContentLength > 0L) {
             double requiredBytesPerSec = segment.totalContentLength / safeDuration;
-            // Require download speed >= 1.1x realtime stream bitrate to prevent constant buffering.
             return downloadBytesPerSec >= requiredBytesPerSec * 1.1;
         }
-        // Without Content-Length, require at least 180 KB/s sustained sample speed.
         return downloadBytesPerSec >= 180.0 * 1024.0;
     }
 
