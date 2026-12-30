@@ -36,7 +36,7 @@ public final class MainActivity extends Activity {
     private static final int SWIPE_DISTANCE_DP = 64;
     private static final int SWIPE_VELOCITY_DP = 200;
     private static final int REQUEST_SETTINGS = 1001;
-    private static final long OVERLAY_AUTO_HIDE_MS = 10000L;
+    private static final long OVERLAY_AUTO_HIDE_MS = 5000L;
     private static final long MENU_LONG_PRESS_MS = 550L;
     private static final long VIDEO_CHECK_DELAY_MS = 2500L;
 
