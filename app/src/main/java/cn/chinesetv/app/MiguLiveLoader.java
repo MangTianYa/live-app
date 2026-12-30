@@ -1,5 +1,7 @@
 package cn.chinesetv.app;
 
+import android.os.Build;
+
 import org.json.JSONArray;
 import org.json.JSONObject;
 
@@ -64,6 +66,13 @@ final class MiguLiveLoader {
         EXCLUDED_NAMES.add("海南广播电视总台少儿频道");
         // 东南卫视在咪咕接口返回 COPYRIGHT_SHIELD_INVALID，无法匿名播放
         EXCLUDED_PIDS.add("849116810");
+        // 海峡卫视、上视东方影视在咪咕接口返回 403「节目播出调整」，暂不可播放
+        EXCLUDED_PIDS.add("849119120");
+        EXCLUDED_PIDS.add("617290047");
+    }
+
+    private static boolean useLegacyHttp() {
+        return Build.VERSION.SDK_INT < Build.VERSION_CODES.LOLLIPOP;
     }
 
     private static final class CachedUrl {
@@ -104,7 +113,8 @@ final class MiguLiveLoader {
     private static void fetchCategoryChannels(String categoryId, String groupTitle,
                                               List<Channel> out, Set<String> seenPids)
             throws IOException {
-        String apiUrl = "https://program-sc.miguvideo.com/live/v2/tv-data/" + categoryId;
+        String scheme = useLegacyHttp() ? "http://" : "https://";
+        String apiUrl = scheme + "program-sc.miguvideo.com/live/v2/tv-data/" + categoryId;
         HttpURLConnection connection = (HttpURLConnection) new URL(apiUrl).openConnection();
         connection.setConnectTimeout(CONNECT_TIMEOUT_MS);
         connection.setReadTimeout(READ_TIMEOUT_MS);
@@ -244,7 +254,8 @@ final class MiguLiveLoader {
         String suffix = "2cac4f2c6c3346a5b34e085725ef7e33migu" + salt.substring(0, 4);
         String sign = md5(md + suffix);
 
-        String requestUrl = "https://play.miguvideo.com/playurl/v1/play/playurl"
+        String scheme = useLegacyHttp() ? "http://" : "https://";
+        String requestUrl = scheme + "play.miguvideo.com/playurl/v1/play/playurl"
                 + "?sign=" + sign
                 + "&rateType=" + rateType
                 + "&contId=" + pid
@@ -310,7 +321,11 @@ final class MiguLiveLoader {
                 playUrl = rawUrl + "&ddCalcu=" + ddCalcu + "&sv=10004&ct=android";
             }
         }
-        if (playUrl.startsWith("http://")) {
+        if (useLegacyHttp()) {
+            if (playUrl.startsWith("https://")) {
+                playUrl = "http://" + playUrl.substring("https://".length());
+            }
+        } else if (playUrl.startsWith("http://")) {
             playUrl = "https://" + playUrl.substring("http://".length());
         }
         return playUrl;
