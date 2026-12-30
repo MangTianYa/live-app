@@ -49,6 +49,7 @@ public final class MainActivity extends Activity {
     private final List<Channel> allChannels = new ArrayList<Channel>();
     private final List<Channel> syncedGuangdongChannels = new ArrayList<Channel>();
     private final List<Channel> visibleChannels = new ArrayList<Channel>();
+    private final List<Channel> activeRouteQueue = new ArrayList<Channel>();
     private final TextView[] categoryTabViews = new TextView[ChannelCategory.COUNT];
     private final Handler uiHandler = new Handler(Looper.getMainLooper());
 
@@ -129,14 +130,21 @@ public final class MainActivity extends Activity {
     private final Runnable checkVideoRenderedRunnable = new Runnable() {
         @Override
         public void run() {
-            if (isFinishing() || playingChannel == null || !playingChannel.isMiguDirect()) {
+            if (isFinishing() || playingChannel == null) {
                 return;
             }
             if (currentVideoWidth <= 0 || currentVideoHeight <= 0) {
-                if (!h264FallbackAttempted && activeQualitySnapshot == AppPreferences.QUALITY_UHD) {
+                if (activeStreamTarget != null
+                        && activeStreamTarget.isMiguDirect()
+                        && !h264FallbackAttempted
+                        && activeQualitySnapshot == AppPreferences.QUALITY_UHD) {
                     h264FallbackAttempted = true;
-                    MiguLiveLoader.invalidateCache(playingChannel.miguPid);
+                    MiguLiveLoader.invalidateCache(activeStreamTarget.miguPid);
                     playResolvedChannel(playingChannel, AppPreferences.QUALITY_HD);
+                    return;
+                }
+                if (tryNextBackupRoute()) {
+                    return;
                 }
             }
         }
@@ -168,6 +176,7 @@ public final class MainActivity extends Activity {
     private int selectedQuality = AppPreferences.QUALITY_AUTO;
     private int activeQualitySnapshot = AppPreferences.QUALITY_AUTO;
     private Channel playingChannel;
+    private Channel activeStreamTarget;
     private int currentVideoWidth;
     private int currentVideoHeight;
     private boolean loading;
@@ -226,8 +235,6 @@ public final class MainActivity extends Activity {
                 updatePlayingStatusText();
                 resetAutoHideTimer();
                 if (playingChannel != null
-                        && playingChannel.isMiguDirect()
-                        && activeQualitySnapshot == AppPreferences.QUALITY_UHD
                         && (currentVideoWidth <= 0 || currentVideoHeight <= 0)) {
                     uiHandler.removeCallbacks(checkVideoRenderedRunnable);
                     uiHandler.postDelayed(checkVideoRenderedRunnable, VIDEO_CHECK_DELAY_MS);
@@ -237,14 +244,16 @@ public final class MainActivity extends Activity {
             @Override
             public void onError() {
                 uiHandler.removeCallbacks(checkVideoRenderedRunnable);
-                if (playingChannel != null && playingChannel.isMiguDirect()) {
-                    MiguLiveLoader.invalidateCache(playingChannel.miguPid);
+                if (activeStreamTarget != null && activeStreamTarget.isMiguDirect()) {
+                    MiguLiveLoader.invalidateCache(activeStreamTarget.miguPid);
                     if (!h264FallbackAttempted
                             && activeQualitySnapshot == AppPreferences.QUALITY_UHD) {
                         h264FallbackAttempted = true;
                         playResolvedChannel(playingChannel, AppPreferences.QUALITY_HD);
                         return;
                     }
+                } else if (playingChannel != null) {
+                    DefaultSourceOptimizer.invalidateChannelCache(playingChannel);
                 }
                 if (tryNextBackupRoute()) {
                     return;
@@ -554,6 +563,7 @@ public final class MainActivity extends Activity {
                         d.dismiss();
                         if (changed) {
                             MiguLiveLoader.clearCache();
+                            DefaultSourceOptimizer.clearCache();
                             replayCurrentChannel();
                         }
                     }
@@ -734,6 +744,9 @@ public final class MainActivity extends Activity {
                 }
 
                 syncGuangdongChannels(result.activeSource, forceRefreshGuangdong);
+                if (requestedSource.isAuto()) {
+                    warmDefaultRoutePool(forceRefreshGuangdong);
+                }
 
                 Channel savedChannel = AppPreferences.getLastPlayedChannel(MainActivity.this);
                 Channel matched = findChannelMatch(allChannels, savedChannel);
@@ -803,6 +816,19 @@ public final class MainActivity extends Activity {
         }.executeOnExecutor(AsyncTask.THREAD_POOL_EXECUTOR);
     }
 
+    private void warmDefaultRoutePool(final boolean forceRefresh) {
+        if (forceRefresh) {
+            DefaultSourceOptimizer.clearCache();
+        }
+        new AsyncTask<Void, Void, Void>() {
+            @Override
+            protected Void doInBackground(Void... ignored) {
+                DefaultSourceOptimizer.warmExtraRoutePool(forceRefresh);
+                return null;
+            }
+        }.executeOnExecutor(AsyncTask.THREAD_POOL_EXECUTOR);
+    }
+
     private void replayCurrentChannel() {
         if (playingChannel == null) {
             return;
@@ -829,19 +855,20 @@ public final class MainActivity extends Activity {
     private void playResolvedChannel(final Channel channel) {
         h264FallbackAttempted = false;
         activeBackupIndex = 0;
+        activeRouteQueue.clear();
+        activeStreamTarget = null;
         playResolvedChannel(channel, selectedQuality);
     }
 
     private boolean tryNextBackupRoute() {
-        if (playingChannel == null
-                || playingChannel.backups == null
-                || activeBackupIndex >= playingChannel.backups.length) {
+        if (playingChannel == null || activeBackupIndex >= activeRouteQueue.size()) {
             return false;
         }
-        Channel backup = playingChannel.backups[activeBackupIndex++];
-        if (backup == null) {
+        Channel nextTarget = activeRouteQueue.get(activeBackupIndex++);
+        if (nextTarget == null) {
             return false;
         }
+        activeStreamTarget = nextTarget;
         statusView.setText(getString(R.string.switching_backup_route, playingChannel.name));
         if (quickBar.getVisibility() != View.VISIBLE) {
             infoBar.setVisibility(View.VISIBLE);
@@ -850,7 +877,7 @@ public final class MainActivity extends Activity {
         currentVideoHeight = 0;
         videoView.stopStream();
         resetAutoHideTimer();
-        playStreamTarget(playingChannel, backup, activeQualitySnapshot, ++playGeneration);
+        playStreamTarget(playingChannel, nextTarget, activeQualitySnapshot, ++playGeneration);
         return true;
     }
 
@@ -860,6 +887,9 @@ public final class MainActivity extends Activity {
         currentVideoWidth = 0;
         currentVideoHeight = 0;
         stoppedInBackground = false;
+        activeRouteQueue.clear();
+        activeBackupIndex = 0;
+        activeStreamTarget = null;
         final int generation = ++playGeneration;
 
         uiHandler.removeCallbacks(checkVideoRenderedRunnable);
@@ -871,7 +901,56 @@ public final class MainActivity extends Activity {
         videoView.stopStream();
         resetAutoHideTimer();
 
-        playStreamTarget(channel, channel, qualitySnapshot, generation);
+        if (selectedSource.isAuto() && qualitySnapshot != AppPreferences.QUALITY_SD) {
+            statusView.setText(getString(R.string.selecting_best_route, channel.name));
+            new AsyncTask<Void, Void, List<Channel>>() {
+                @Override
+                protected List<Channel> doInBackground(Void... ignored) {
+                    return DefaultSourceOptimizer.resolveBestRoutes(channel, qualitySnapshot);
+                }
+
+                @Override
+                protected void onPostExecute(List<Channel> routes) {
+                    if (isFinishing() || generation != playGeneration) {
+                        return;
+                    }
+                    activeRouteQueue.clear();
+                    if (routes != null && !routes.isEmpty()) {
+                        activeRouteQueue.addAll(routes);
+                    } else {
+                        fillDirectRouteQueue(channel);
+                    }
+                    if (activeRouteQueue.isEmpty()) {
+                        statusView.setText(R.string.play_failed);
+                        resetAutoHideTimer();
+                        return;
+                    }
+                    activeBackupIndex = 1;
+                    activeStreamTarget = activeRouteQueue.get(0);
+                    playStreamTarget(channel, activeStreamTarget, qualitySnapshot, generation);
+                }
+            }.executeOnExecutor(AsyncTask.THREAD_POOL_EXECUTOR);
+        } else {
+            fillDirectRouteQueue(channel);
+            activeBackupIndex = 1;
+            activeStreamTarget = activeRouteQueue.get(0);
+            playStreamTarget(channel, activeStreamTarget, qualitySnapshot, generation);
+        }
+    }
+
+    private void fillDirectRouteQueue(Channel channel) {
+        activeRouteQueue.clear();
+        if (channel == null) {
+            return;
+        }
+        activeRouteQueue.add(channel);
+        if (channel.backups != null) {
+            for (Channel backup : channel.backups) {
+                if (backup != null) {
+                    activeRouteQueue.add(backup);
+                }
+            }
+        }
     }
 
     private void playStreamTarget(final Channel displayChannel, final Channel streamTarget,

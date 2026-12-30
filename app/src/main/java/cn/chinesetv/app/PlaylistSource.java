@@ -8,7 +8,7 @@ final class PlaylistSource {
 
     static final PlaylistSource AUTO = new PlaylistSource(
             ID_AUTO,
-            "自动（咪咕高清优先）",
+            "自动（画质优先·多源优选）",
             "自动",
             TYPE_AUTO,
             false,
