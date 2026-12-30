@@ -3,6 +3,7 @@ package cn.chinesetv.app;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.DialogInterface;
+import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.res.Configuration;
 import android.media.MediaPlayer;
@@ -36,39 +37,57 @@ import java.util.Map;
 public final class MainActivity extends Activity {
     private static final int SWIPE_DISTANCE_DP = 64;
     private static final int SWIPE_VELOCITY_DP = 200;
-    private static final long INFO_BAR_AUTO_HIDE_MS = 4000L;
-    private static final String PLAYER_PREFERENCES = "player_preferences";
-    private static final String DISPLAY_MODE_KEY = "display_mode";
-    private static final String PLAYLIST_SOURCE_KEY = "playlist_source";
-    private static final String LAST_CHANNEL_URL_KEY = "last_channel_url";
-    private static final String LAST_CHANNEL_NAME_KEY = "last_channel_name";
+    private static final int REQUEST_SETTINGS = 1001;
+    private static final long OVERLAY_AUTO_HIDE_MS = 10000L;
+    private static final long MENU_LONG_PRESS_MS = 550L;
 
     private final List<Channel> allChannels = new ArrayList<Channel>();
     private final List<Channel> visibleChannels = new ArrayList<Channel>();
     private final Handler uiHandler = new Handler(Looper.getMainLooper());
-    private final Runnable hideInfoBarRunnable = new Runnable() {
+
+    private final Runnable hideAllOverlaysRunnable = new Runnable() {
         @Override
         public void run() {
-            if (channelPanel != null && channelPanel.getVisibility() != View.VISIBLE
-                    && infoBar != null) {
-                infoBar.setVisibility(View.GONE);
+            if (isFinishing() || dialogOpen || playingChannel == null) {
+                return;
             }
+            hideAllOverlays();
+        }
+    };
+
+    private final Runnable menuLongPressRunnable = new Runnable() {
+        @Override
+        public void run() {
+            menuLongPressTriggered = true;
+            showQuickBar(true);
         }
     };
 
     private AspectRatioVideoView videoView;
     private View channelPanel;
     private View infoBar;
+    private View quickBar;
     private ListView channelList;
     private EditText searchView;
     private TextView statusView;
-    private Button sourceButton;
+    private TextView quickBarTitleView;
+    private Button settingsButton;
     private Button retryButton;
     private Button displayModeButton;
+    private Button quickQualityButton;
+    private Button quickAspectButton;
+    private Button quickSettingsButton;
     private ChannelAdapter adapter;
     private PlaylistSource selectedSource = PlaylistSource.AUTO;
+    private int selectedDisplayMode = AspectRatioVideoView.MODE_FIT;
+    private int selectedQuality = AppPreferences.QUALITY_AUTO;
     private Channel playingChannel;
+    private int currentVideoWidth;
+    private int currentVideoHeight;
     private boolean loading;
+    private boolean dialogOpen;
+    private boolean menuLongPressTriggered;
+    private boolean menuKeyTracking;
     private int loadGeneration;
     private int playGeneration;
 
@@ -77,22 +96,26 @@ public final class MainActivity extends Activity {
         super.onCreate(savedInstanceState);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         setContentView(R.layout.activity_main);
+        AppUpdater.cleanupApkFiles(this);
 
         videoView = (AspectRatioVideoView) findViewById(R.id.video);
         channelPanel = findViewById(R.id.channel_panel);
         infoBar = findViewById(R.id.info_bar);
+        quickBar = findViewById(R.id.quick_bar);
         channelList = (ListView) findViewById(R.id.channel_list);
         searchView = (EditText) findViewById(R.id.channel_search);
         statusView = (TextView) findViewById(R.id.status);
-        sourceButton = (Button) findViewById(R.id.source_button);
+        quickBarTitleView = (TextView) findViewById(R.id.quick_bar_title);
+        settingsButton = (Button) findViewById(R.id.settings_button);
         retryButton = (Button) findViewById(R.id.retry_button);
         displayModeButton = (Button) findViewById(R.id.display_mode_button);
+        quickQualityButton = (Button) findViewById(R.id.quick_quality_button);
+        quickAspectButton = (Button) findViewById(R.id.quick_aspect_button);
+        quickSettingsButton = (Button) findViewById(R.id.quick_settings_button);
 
-        SharedPreferences preferences = getSharedPreferences(PLAYER_PREFERENCES, MODE_PRIVATE);
-        int savedDisplayMode = preferences.getInt(DISPLAY_MODE_KEY, AspectRatioVideoView.MODE_FIT);
-        setDisplayMode(savedDisplayMode);
-        String savedSourceId = preferences.getString(PLAYLIST_SOURCE_KEY, PlaylistSource.ID_AUTO);
-        setSelectedSource(PlaylistSource.findById(savedSourceId));
+        selectedSource = AppPreferences.getSelectedSource(this);
+        setDisplayMode(AppPreferences.getDisplayMode(this));
+        setVideoQuality(AppPreferences.getVideoQuality(this));
 
         configureTouchControls();
         adaptLayoutToScreen();
@@ -114,40 +137,51 @@ public final class MainActivity extends Activity {
             @Override
             public void onTextChanged(CharSequence text, int start, int before, int count) {
                 filterChannels(text.toString());
+                resetAutoHideTimer();
             }
 
             @Override
             public void afterTextChanged(Editable text) {
             }
         });
-        sourceButton.setOnClickListener(new View.OnClickListener() {
+        View.OnClickListener openSettingsClick = new View.OnClickListener() {
             @Override
             public void onClick(View view) {
-                showSourceDialog();
+                openSettings();
             }
-        });
+        };
+        settingsButton.setOnClickListener(openSettingsClick);
+        quickSettingsButton.setOnClickListener(openSettingsClick);
         retryButton.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View view) {
                 loadChannels(false);
             }
         });
-        displayModeButton.setOnClickListener(new View.OnClickListener() {
+        View.OnClickListener displayModeClick = new View.OnClickListener() {
             @Override
             public void onClick(View view) {
                 showDisplayModeDialog();
+            }
+        };
+        displayModeButton.setOnClickListener(displayModeClick);
+        quickAspectButton.setOnClickListener(displayModeClick);
+        quickQualityButton.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View view) {
+                showQualityDialog();
             }
         });
 
         videoView.setOnPreparedListener(new MediaPlayer.OnPreparedListener() {
             @Override
             public void onPrepared(MediaPlayer mediaPlayer) {
-                videoView.setVideoDimensions(mediaPlayer.getVideoWidth(), mediaPlayer.getVideoHeight());
+                currentVideoWidth = mediaPlayer.getVideoWidth();
+                currentVideoHeight = mediaPlayer.getVideoHeight();
+                videoView.setVideoDimensions(currentVideoWidth, currentVideoHeight);
                 mediaPlayer.start();
-                if (playingChannel != null) {
-                    statusView.setText(getString(R.string.playing, playingChannel.name));
-                }
-                scheduleInfoBarAutoHide();
+                updatePlayingStatusText();
+                resetAutoHideTimer();
             }
         });
         videoView.setOnErrorListener(new MediaPlayer.OnErrorListener() {
@@ -157,70 +191,166 @@ public final class MainActivity extends Activity {
                     MiguLiveLoader.invalidateCache(playingChannel.miguPid);
                 }
                 statusView.setText(R.string.play_failed);
-                showInfoBar(false);
+                if (quickBar.getVisibility() != View.VISIBLE) {
+                    infoBar.setVisibility(View.VISIBLE);
+                }
+                resetAutoHideTimer();
                 return true;
             }
         });
 
         loadChannels(false);
+        checkForUpdateSilently();
     }
 
-    private void showSourceDialog() {
-        final String[] labels = PlaylistSource.optionLabels();
-        final int selectedIndex = PlaylistSource.indexOf(selectedSource);
-        new AlertDialog.Builder(this)
-                .setTitle(R.string.source_title)
-                .setSingleChoiceItems(labels, selectedIndex, new DialogInterface.OnClickListener() {
-                    @Override
-                    public void onClick(DialogInterface dialog, int which) {
-                        PlaylistSource chosen = PlaylistSource.ALL_OPTIONS[which];
-                        boolean changed = chosen != selectedSource;
-                        setSelectedSource(chosen);
-                        getSharedPreferences(PLAYER_PREFERENCES, MODE_PRIVATE).edit()
-                                .putString(PLAYLIST_SOURCE_KEY, chosen.id)
-                                .apply();
-                        dialog.dismiss();
-                        if (changed) {
-                            loadChannels(true);
-                        }
-                    }
-                })
-                .setNegativeButton(android.R.string.cancel, null)
-                .show();
+    private void openSettings() {
+        cancelAutoHideTimer();
+        Intent intent = new Intent(this, SettingsActivity.class);
+        startActivityForResult(intent, REQUEST_SETTINGS);
     }
 
-    private void setSelectedSource(PlaylistSource source) {
-        selectedSource = source != null ? source : PlaylistSource.AUTO;
-        sourceButton.setText(getString(R.string.source_button, selectedSource.shortLabel));
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode != REQUEST_SETTINGS) {
+            return;
+        }
+        PlaylistSource latestSource = AppPreferences.getSelectedSource(this);
+        int latestDisplayMode = AppPreferences.getDisplayMode(this);
+        int latestQuality = AppPreferences.getVideoQuality(this);
+
+        boolean sourceChanged = latestSource != selectedSource
+                || (data != null && data.getBooleanExtra(SettingsActivity.EXTRA_SOURCE_CHANGED, false));
+        boolean displayModeChanged = latestDisplayMode != selectedDisplayMode
+                || (data != null && data.getBooleanExtra(SettingsActivity.EXTRA_DISPLAY_MODE_CHANGED, false));
+        boolean qualityChanged = latestQuality != selectedQuality
+                || (data != null && data.getBooleanExtra(SettingsActivity.EXTRA_QUALITY_CHANGED, false));
+
+        selectedSource = latestSource;
+        if (displayModeChanged) {
+            setDisplayMode(latestDisplayMode);
+        }
+        if (qualityChanged) {
+            setVideoQuality(latestQuality);
+        }
+        if (sourceChanged) {
+            loadChannels(true);
+        } else if (qualityChanged && playingChannel != null) {
+            replayCurrentChannel();
+        }
+        resetAutoHideTimer();
+    }
+
+    private void checkForUpdateSilently() {
+        final String currentVersion = AppUpdater.getCurrentVersionName(this);
+        new AsyncTask<Void, Void, AppUpdater.ReleaseInfo>() {
+            @Override
+            protected AppUpdater.ReleaseInfo doInBackground(Void... ignored) {
+                try {
+                    return AppUpdater.checkForUpdate(currentVersion);
+                } catch (Exception ignoredError) {
+                    return null;
+                }
+            }
+
+            @Override
+            protected void onPostExecute(AppUpdater.ReleaseInfo info) {
+                if (isFinishing() || info == null || !info.hasUpdate) {
+                    return;
+                }
+                settingsButton.setText(R.string.settings_button_update);
+            }
+        }.executeOnExecutor(AsyncTask.THREAD_POOL_EXECUTOR);
     }
 
     private void showDisplayModeDialog() {
         final String[] labels = getResources().getStringArray(R.array.display_modes);
-        final int selectedMode = getSharedPreferences(PLAYER_PREFERENCES, MODE_PRIVATE)
-                .getInt(DISPLAY_MODE_KEY, AspectRatioVideoView.MODE_FIT);
-        new AlertDialog.Builder(this)
+        dialogOpen = true;
+        cancelAutoHideTimer();
+        AlertDialog dialog = new AlertDialog.Builder(this)
                 .setTitle(R.string.display_mode_title)
-                .setSingleChoiceItems(labels, selectedMode, new DialogInterface.OnClickListener() {
+                .setSingleChoiceItems(labels, selectedDisplayMode, new DialogInterface.OnClickListener() {
                     @Override
-                    public void onClick(DialogInterface dialog, int which) {
+                    public void onClick(DialogInterface d, int which) {
                         setDisplayMode(which);
-                        getSharedPreferences(PLAYER_PREFERENCES, MODE_PRIVATE).edit()
-                                .putInt(DISPLAY_MODE_KEY, which)
-                                .apply();
-                        dialog.dismiss();
+                        AppPreferences.setDisplayMode(MainActivity.this, which);
+                        d.dismiss();
                     }
                 })
                 .setNegativeButton(android.R.string.cancel, null)
-                .show();
+                .create();
+        dialog.setOnDismissListener(new DialogInterface.OnDismissListener() {
+            @Override
+            public void onDismiss(DialogInterface d) {
+                dialogOpen = false;
+                resetAutoHideTimer();
+            }
+        });
+        dialog.show();
+    }
+
+    private void showQualityDialog() {
+        final String[] labels = getResources().getStringArray(R.array.video_qualities);
+        dialogOpen = true;
+        cancelAutoHideTimer();
+        AlertDialog dialog = new AlertDialog.Builder(this)
+                .setTitle(R.string.quality_title)
+                .setSingleChoiceItems(labels, selectedQuality, new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface d, int which) {
+                        boolean changed = which != selectedQuality;
+                        setVideoQuality(which);
+                        AppPreferences.setVideoQuality(MainActivity.this, which);
+                        d.dismiss();
+                        if (changed) {
+                            MiguLiveLoader.clearCache();
+                            replayCurrentChannel();
+                        }
+                    }
+                })
+                .setNegativeButton(android.R.string.cancel, null)
+                .create();
+        dialog.setOnDismissListener(new DialogInterface.OnDismissListener() {
+            @Override
+            public void onDismiss(DialogInterface d) {
+                dialogOpen = false;
+                resetAutoHideTimer();
+            }
+        });
+        dialog.show();
     }
 
     private void setDisplayMode(int mode) {
         if (mode < AspectRatioVideoView.MODE_FIT || mode > AspectRatioVideoView.MODE_4_3) {
             mode = AspectRatioVideoView.MODE_FIT;
         }
+        selectedDisplayMode = mode;
         videoView.setDisplayMode(mode);
         String[] labels = getResources().getStringArray(R.array.display_modes);
-        displayModeButton.setText(getString(R.string.display_mode_button, labels[mode]));
+        String buttonText = getString(R.string.display_mode_button, labels[mode]);
+        displayModeButton.setText(buttonText);
+        quickAspectButton.setText(buttonText);
+    }
+
+    private void setVideoQuality(int quality) {
+        if (quality < AppPreferences.QUALITY_AUTO || quality > AppPreferences.QUALITY_SD) {
+            quality = AppPreferences.QUALITY_AUTO;
+        }
+        selectedQuality = quality;
+        String[] shortLabels = getResources().getStringArray(R.array.video_quality_short_labels);
+        quickQualityButton.setText(getString(R.string.quick_quality_button, shortLabels[quality]));
+    }
+
+    private void updatePlayingStatusText() {
+        if (playingChannel == null) {
+            return;
+        }
+        String text = (currentVideoWidth > 0 && currentVideoHeight > 0)
+                ? getString(R.string.playing_with_resolution,
+                        playingChannel.name, currentVideoWidth, currentVideoHeight)
+                : getString(R.string.playing, playingChannel.name);
+        statusView.setText(text);
+        quickBarTitleView.setText(text);
     }
 
     private void configureTouchControls() {
@@ -236,7 +366,16 @@ public final class MainActivity extends Activity {
 
                     @Override
                     public boolean onSingleTapConfirmed(MotionEvent event) {
+                        if (quickBar.getVisibility() == View.VISIBLE) {
+                            showQuickBar(false);
+                            return true;
+                        }
                         return videoView.performClick();
+                    }
+
+                    @Override
+                    public void onLongPress(MotionEvent event) {
+                        showQuickBar(quickBar.getVisibility() != View.VISIBLE);
                     }
 
                     @Override
@@ -301,7 +440,9 @@ public final class MainActivity extends Activity {
         final int generation = ++loadGeneration;
         final PlaylistSource requestedSource = selectedSource;
         retryButton.setEnabled(false);
-        showInfoBar(false);
+        if (quickBar.getVisibility() != View.VISIBLE) {
+            infoBar.setVisibility(View.VISIBLE);
+        }
         statusView.setText(requestedSource.isAuto()
                 ? getString(R.string.loading)
                 : getString(R.string.loading_source, requestedSource.label));
@@ -339,27 +480,51 @@ public final class MainActivity extends Activity {
                     channelList.setSelection(0);
                     channelList.requestFocus();
                 }
+                resetAutoHideTimer();
             }
         }.executeOnExecutor(AsyncTask.THREAD_POOL_EXECUTOR);
+    }
+
+    private void replayCurrentChannel() {
+        if (playingChannel == null) {
+            return;
+        }
+        int position = visibleChannels.indexOf(playingChannel);
+        if (position >= 0) {
+            playChannel(position);
+        } else {
+            playResolvedChannel(playingChannel);
+        }
     }
 
     private void playChannel(int position) {
         if (position < 0 || position >= visibleChannels.size()) {
             return;
         }
-        final Channel channel = visibleChannels.get(position);
-        playingChannel = channel;
-        final int generation = ++playGeneration;
-
-        getSharedPreferences(PLAYER_PREFERENCES, MODE_PRIVATE).edit()
-                .putString(LAST_CHANNEL_URL_KEY, channel.url)
-                .putString(LAST_CHANNEL_NAME_KEY, channel.name)
-                .apply();
+        Channel channel = visibleChannels.get(position);
         adapter.setPlayingChannel(channel);
         channelList.setItemChecked(position, true);
         channelList.setSelection(position);
-        showInfoBar(false);
+        playResolvedChannel(channel);
+    }
+
+    private void playResolvedChannel(final Channel channel) {
+        playingChannel = channel;
+        currentVideoWidth = 0;
+        currentVideoHeight = 0;
+        final int generation = ++playGeneration;
+        final int qualitySnapshot = selectedQuality;
+
+        AppPreferences.get(this).edit()
+                .putString(AppPreferences.LAST_CHANNEL_URL_KEY, channel.url)
+                .putString(AppPreferences.LAST_CHANNEL_NAME_KEY, channel.name)
+                .apply();
+        if (quickBar.getVisibility() != View.VISIBLE) {
+            infoBar.setVisibility(View.VISIBLE);
+        }
+        quickBarTitleView.setText(getString(R.string.playing, channel.name));
         videoView.stopPlayback();
+        resetAutoHideTimer();
 
         if (channel.isMiguDirect()) {
             statusView.setText(getString(R.string.resolving_channel, channel.name));
@@ -367,7 +532,7 @@ public final class MainActivity extends Activity {
                 @Override
                 protected String doInBackground(Void... ignored) {
                     try {
-                        return MiguLiveLoader.resolvePlayUrl(channel.miguPid);
+                        return MiguLiveLoader.resolvePlayUrl(channel.miguPid, qualitySnapshot);
                     } catch (Exception ignoredError) {
                         return null;
                     }
@@ -380,7 +545,10 @@ public final class MainActivity extends Activity {
                     }
                     if (resolvedUrl == null || resolvedUrl.length() == 0) {
                         statusView.setText(R.string.play_failed);
-                        showInfoBar(false);
+                        if (quickBar.getVisibility() != View.VISIBLE) {
+                            infoBar.setVisibility(View.VISIBLE);
+                        }
+                        resetAutoHideTimer();
                         return;
                     }
                     statusView.setText(getString(R.string.playing, channel.name));
@@ -400,16 +568,17 @@ public final class MainActivity extends Activity {
         } else {
             videoView.setVideoURI(uri);
         }
-        if (channelPanel.getVisibility() != View.VISIBLE) {
+        if (channelPanel.getVisibility() != View.VISIBLE
+                && quickBar.getVisibility() != View.VISIBLE) {
             videoView.requestFocus();
         }
         videoView.start();
     }
 
     private int findSavedChannelPosition() {
-        SharedPreferences preferences = getSharedPreferences(PLAYER_PREFERENCES, MODE_PRIVATE);
-        String savedUrl = preferences.getString(LAST_CHANNEL_URL_KEY, null);
-        String savedName = preferences.getString(LAST_CHANNEL_NAME_KEY, null);
+        SharedPreferences preferences = AppPreferences.get(this);
+        String savedUrl = preferences.getString(AppPreferences.LAST_CHANNEL_URL_KEY, null);
+        String savedName = preferences.getString(AppPreferences.LAST_CHANNEL_NAME_KEY, null);
         for (int position = 0; position < visibleChannels.size(); position++) {
             Channel channel = visibleChannels.get(position);
             if (savedUrl != null && savedUrl.equals(channel.url)) {
@@ -460,10 +629,11 @@ public final class MainActivity extends Activity {
     }
 
     private void showChannelPanel(boolean show) {
-        channelPanel.setVisibility(show ? View.VISIBLE : View.GONE);
-        updateInfoBarMargin(show);
         if (show) {
-            showInfoBar(false);
+            quickBar.setVisibility(View.GONE);
+            channelPanel.setVisibility(View.VISIBLE);
+            updateInfoBarMargin(true);
+            infoBar.setVisibility(View.VISIBLE);
             int playingPosition = visibleChannels.indexOf(playingChannel);
             int selection = playingPosition >= 0 ? playingPosition : 0;
             if (!visibleChannels.isEmpty()) {
@@ -471,25 +641,61 @@ public final class MainActivity extends Activity {
             }
             channelList.requestFocus();
         } else {
+            channelPanel.setVisibility(View.GONE);
+            updateInfoBarMargin(false);
             hideSoftKeyboard();
-            videoView.requestFocus();
-            scheduleInfoBarAutoHide();
+            if (quickBar.getVisibility() != View.VISIBLE) {
+                videoView.requestFocus();
+            }
+        }
+        resetAutoHideTimer();
+    }
+
+    private void showQuickBar(boolean show) {
+        if (show) {
+            channelPanel.setVisibility(View.GONE);
+            updateInfoBarMargin(false);
+            hideSoftKeyboard();
+            infoBar.setVisibility(View.GONE);
+            updatePlayingStatusText();
+            if (playingChannel == null) {
+                quickBarTitleView.setText(R.string.app_name);
+            }
+            quickBar.setVisibility(View.VISIBLE);
+            quickQualityButton.requestFocus();
+        } else {
+            quickBar.setVisibility(View.GONE);
+            if (channelPanel.getVisibility() != View.VISIBLE) {
+                videoView.requestFocus();
+            }
+        }
+        resetAutoHideTimer();
+    }
+
+    private void hideAllOverlays() {
+        channelPanel.setVisibility(View.GONE);
+        quickBar.setVisibility(View.GONE);
+        infoBar.setVisibility(View.GONE);
+        updateInfoBarMargin(false);
+        hideSoftKeyboard();
+        videoView.requestFocus();
+    }
+
+    private boolean isAnyOverlayVisible() {
+        return (channelPanel != null && channelPanel.getVisibility() == View.VISIBLE)
+                || (quickBar != null && quickBar.getVisibility() == View.VISIBLE)
+                || (infoBar != null && infoBar.getVisibility() == View.VISIBLE);
+    }
+
+    private void resetAutoHideTimer() {
+        uiHandler.removeCallbacks(hideAllOverlaysRunnable);
+        if (!dialogOpen && playingChannel != null && isAnyOverlayVisible()) {
+            uiHandler.postDelayed(hideAllOverlaysRunnable, OVERLAY_AUTO_HIDE_MS);
         }
     }
 
-    private void showInfoBar(boolean autoHide) {
-        uiHandler.removeCallbacks(hideInfoBarRunnable);
-        infoBar.setVisibility(View.VISIBLE);
-        if (autoHide) {
-            scheduleInfoBarAutoHide();
-        }
-    }
-
-    private void scheduleInfoBarAutoHide() {
-        uiHandler.removeCallbacks(hideInfoBarRunnable);
-        if (channelPanel.getVisibility() != View.VISIBLE) {
-            uiHandler.postDelayed(hideInfoBarRunnable, INFO_BAR_AUTO_HIDE_MS);
-        }
+    private void cancelAutoHideTimer() {
+        uiHandler.removeCallbacks(hideAllOverlaysRunnable);
     }
 
     private void hideSoftKeyboard() {
@@ -506,24 +712,74 @@ public final class MainActivity extends Activity {
     }
 
     @Override
+    public void onUserInteraction() {
+        super.onUserInteraction();
+        resetAutoHideTimer();
+    }
+
+    @Override
     public boolean dispatchKeyEvent(KeyEvent event) {
-        if (event.getAction() != KeyEvent.ACTION_DOWN || event.getRepeatCount() > 0) {
-            return super.dispatchKeyEvent(event);
-        }
         int keyCode = event.getKeyCode();
+        int action = event.getAction();
+
+        if (action == KeyEvent.ACTION_DOWN) {
+            resetAutoHideTimer();
+        }
+
+        // Long-press MENU / GUIDE shows bottom quick bar (resolution & aspect ratio);
+        // short-press toggles the left channel sidebar.
         if (keyCode == KeyEvent.KEYCODE_MENU || keyCode == KeyEvent.KEYCODE_GUIDE) {
-            showChannelPanel(channelPanel.getVisibility() != View.VISIBLE);
+            if (action == KeyEvent.ACTION_DOWN) {
+                if (event.getRepeatCount() == 0) {
+                    menuKeyTracking = true;
+                    menuLongPressTriggered = false;
+                    uiHandler.removeCallbacks(menuLongPressRunnable);
+                    uiHandler.postDelayed(menuLongPressRunnable, MENU_LONG_PRESS_MS);
+                }
+                return true;
+            }
+            if (action == KeyEvent.ACTION_UP) {
+                uiHandler.removeCallbacks(menuLongPressRunnable);
+                if (menuKeyTracking) {
+                    menuKeyTracking = false;
+                    if (!menuLongPressTriggered) {
+                        if (quickBar.getVisibility() == View.VISIBLE) {
+                            showQuickBar(false);
+                        } else {
+                            showChannelPanel(channelPanel.getVisibility() != View.VISIBLE);
+                        }
+                    }
+                }
+                return true;
+            }
             return true;
         }
+
+        if (action != KeyEvent.ACTION_DOWN || event.getRepeatCount() > 0) {
+            return super.dispatchKeyEvent(event);
+        }
+
         if (keyCode == KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE && playingChannel != null) {
             if (videoView.isPlaying()) {
                 videoView.pause();
             } else {
                 videoView.start();
             }
-            showInfoBar(true);
+            if (quickBar.getVisibility() != View.VISIBLE) {
+                infoBar.setVisibility(View.VISIBLE);
+            }
+            resetAutoHideTimer();
             return true;
         }
+
+        if (quickBar.getVisibility() == View.VISIBLE) {
+            if (keyCode == KeyEvent.KEYCODE_DPAD_UP) {
+                showQuickBar(false);
+                return true;
+            }
+            return super.dispatchKeyEvent(event);
+        }
+
         if (channelPanel.getVisibility() == View.VISIBLE) {
             if (keyCode == KeyEvent.KEYCODE_DPAD_RIGHT && playingChannel != null) {
                 View focused = getCurrentFocus();
@@ -534,12 +790,14 @@ public final class MainActivity extends Activity {
             }
             return super.dispatchKeyEvent(event);
         }
+
         if (keyCode == KeyEvent.KEYCODE_INFO) {
             if (infoBar.getVisibility() == View.VISIBLE) {
-                uiHandler.removeCallbacks(hideInfoBarRunnable);
                 infoBar.setVisibility(View.GONE);
+                cancelAutoHideTimer();
             } else {
-                showInfoBar(true);
+                infoBar.setVisibility(View.VISIBLE);
+                resetAutoHideTimer();
             }
             return true;
         }
@@ -563,7 +821,9 @@ public final class MainActivity extends Activity {
 
     @Override
     public void onBackPressed() {
-        if (channelPanel.getVisibility() == View.VISIBLE && playingChannel != null) {
+        if (quickBar.getVisibility() == View.VISIBLE) {
+            showQuickBar(false);
+        } else if (channelPanel.getVisibility() == View.VISIBLE && playingChannel != null) {
             showChannelPanel(false);
         } else {
             super.onBackPressed();
@@ -571,9 +831,24 @@ public final class MainActivity extends Activity {
     }
 
     @Override
+    protected void onResume() {
+        super.onResume();
+        resetAutoHideTimer();
+    }
+
+    @Override
+    protected void onPause() {
+        super.onPause();
+        cancelAutoHideTimer();
+        uiHandler.removeCallbacks(menuLongPressRunnable);
+        menuKeyTracking = false;
+    }
+
+    @Override
     protected void onStop() {
         super.onStop();
-        uiHandler.removeCallbacks(hideInfoBarRunnable);
+        cancelAutoHideTimer();
+        uiHandler.removeCallbacks(menuLongPressRunnable);
         ++playGeneration;
         videoView.stopPlayback();
     }

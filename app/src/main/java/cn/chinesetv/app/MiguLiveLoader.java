@@ -154,22 +154,39 @@ final class MiguLiveLoader {
     }
 
     static String resolvePlayUrl(String pid) throws IOException {
+        return resolvePlayUrl(pid, AppPreferences.QUALITY_AUTO);
+    }
+
+    static String resolvePlayUrl(String pid, int qualityMode) throws IOException {
         if (pid == null || pid.length() == 0) {
             throw new IOException("Empty Migu PID");
         }
 
+        String cacheKey = pid + "#" + qualityMode;
         long now = System.currentTimeMillis();
         synchronized (URL_CACHE) {
-            CachedUrl cached = URL_CACHE.get(pid);
+            CachedUrl cached = URL_CACHE.get(cacheKey);
             if (cached != null && cached.expiresAt > now) {
                 return cached.url;
             }
         }
 
-        String primaryRate = GUANGDONG_TV_PID.equals(pid) ? "2" : "3";
-        String resolved = requestSignedUrl(pid, primaryRate);
-        if (resolved == null && !"2".equals(primaryRate)) {
-            resolved = requestSignedUrl(pid, "2");
+        String resolved = null;
+        if (qualityMode == AppPreferences.QUALITY_SD || GUANGDONG_TV_PID.equals(pid)) {
+            resolved = requestSignedUrl(pid, "2", false);
+        } else if (qualityMode == AppPreferences.QUALITY_UHD) {
+            resolved = requestSignedUrl(pid, "3", true);
+            if (resolved == null) {
+                resolved = requestSignedUrl(pid, "3", false);
+            }
+            if (resolved == null) {
+                resolved = requestSignedUrl(pid, "2", false);
+            }
+        } else {
+            resolved = requestSignedUrl(pid, "3", false);
+            if (resolved == null) {
+                resolved = requestSignedUrl(pid, "2", false);
+            }
         }
         if (resolved == null || resolved.length() == 0) {
             throw new IOException("Failed to resolve Migu HD URL for PID " + pid);
@@ -177,7 +194,7 @@ final class MiguLiveLoader {
 
         String finalUrl = resolveRedirectUrl(resolved);
         synchronized (URL_CACHE) {
-            URL_CACHE.put(pid, new CachedUrl(finalUrl, System.currentTimeMillis() + URL_CACHE_TTL_MS));
+            URL_CACHE.put(cacheKey, new CachedUrl(finalUrl, System.currentTimeMillis() + URL_CACHE_TTL_MS));
         }
         return finalUrl;
     }
@@ -187,11 +204,27 @@ final class MiguLiveLoader {
             return;
         }
         synchronized (URL_CACHE) {
-            URL_CACHE.remove(pid);
+            String prefix = pid + "#";
+            List<String> keysToRemove = new ArrayList<String>();
+            for (String key : URL_CACHE.keySet()) {
+                if (key.startsWith(prefix)) {
+                    keysToRemove.add(key);
+                }
+            }
+            for (String key : keysToRemove) {
+                URL_CACHE.remove(key);
+            }
         }
     }
 
-    private static String requestSignedUrl(String pid, String rateType) throws IOException {
+    static void clearCache() {
+        synchronized (URL_CACHE) {
+            URL_CACHE.clear();
+        }
+    }
+
+    private static String requestSignedUrl(String pid, String rateType, boolean enableH265)
+            throws IOException {
         String timestamp = String.valueOf(System.currentTimeMillis());
         int randomNum;
         synchronized (RANDOM) {
@@ -208,7 +241,8 @@ final class MiguLiveLoader {
                 + "&contId=" + pid
                 + "&timestamp=" + timestamp
                 + "&salt=" + salt
-                + "&flvEnable=true&super4k=true";
+                + "&flvEnable=true&super4k=true"
+                + (enableH265 ? "&h265N=true" : "");
 
         HttpURLConnection connection = (HttpURLConnection) new URL(requestUrl).openConnection();
         connection.setConnectTimeout(CONNECT_TIMEOUT_MS);

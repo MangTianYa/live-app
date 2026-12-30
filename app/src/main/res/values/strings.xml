@@ -10,13 +10,51 @@
     <string name="source_loaded">当前源：%1$s（%2$d 个频道）</string>
     <string name="load_failed">频道列表加载失败，已显示内置频道</string>
     <string name="source_load_failed">%1$s加载失败，已显示内置频道</string>
-    <string name="source_title">切换直播源</string>
-    <string name="source_default">源：自动</string>
-    <string name="source_button">源：%1$s</string>
+    <string name="source_title">切换播放源</string>
+    <string name="settings_button">设置</string>
+    <string name="settings_button_update">设置 · 有更新</string>
+    <string name="settings_title">设置</string>
+    <string name="back">返回</string>
+    <string name="version_badge">v%1$s (%2$d)</string>
+    <string name="setting_source_title">播放源</string>
+    <string name="setting_quality_title">清晰度 / 分辨率</string>
+    <string name="setting_update_title">检查更新</string>
+    <string name="setting_action_switch">切换 ›</string>
+    <string name="setting_action_check">检查 ›</string>
+    <string name="setting_action_retry">重试 ›</string>
+    <string name="setting_action_update">立即更新 ›</string>
+    <string name="setting_action_install">安装 ›</string>
+    <string name="settings_hint">提示：遥控器上下键选择设置项，确定键修改，返回键回到播放界面；主界面按住菜单键可呼出视频底部快捷栏切换分辨率与显示比例。</string>
+    <string name="update_current_version">当前版本：v%1$s（点击检查新版本）</string>
+    <string name="update_checking">正在检查 GitHub 最新版本…</string>
+    <string name="update_checking_short">检查中…</string>
+    <string name="update_latest">当前已是最新版本（v%1$s）</string>
+    <string name="update_available_status">发现新版本 %1$s，点击查看并下载更新</string>
+    <string name="update_check_failed">检查更新失败，请检查网络后重试</string>
+    <string name="update_dialog_title">发现新版本 %1$s</string>
+    <string name="update_dialog_summary">当前版本：v%1$s → 最新版本：v%2$s</string>
+    <string name="update_dialog_size">安装包大小：%1$s</string>
+    <string name="update_download_install">立即下载安装</string>
+    <string name="update_open_browser">浏览器下载</string>
+    <string name="update_later">稍后再说</string>
+    <string name="update_downloading_start">正在下载 %1$s…</string>
+    <string name="update_downloading_short">下载中…</string>
+    <string name="update_downloading_percent">正在下载 %1$s（%2$d%%）…</string>
+    <string name="update_downloading_kb">正在下载 %1$s（已下载 %2$d KB）…</string>
+    <string name="update_download_done">%1$s 下载完成，正在打开安装程序…</string>
+    <string name="update_download_failed">安装包下载失败，可重试或改用浏览器下载</string>
+    <string name="update_install_failed_title">无法自动拉起安装</string>
+    <string name="update_install_failed_message">请允许本应用安装未知来源应用，或点击下方「浏览器下载」手动安装。</string>
+    <string name="update_browser_failed">未找到可用浏览器，请前往 GitHub Releases 下载安装包</string>
     <string name="playing">正在播放：%1$s</string>
+    <string name="playing_with_resolution">正在播放：%1$s（%2$d×%3$d）</string>
     <string name="resolving_channel">正在解析高清源：%1$s…</string>
     <string name="play_failed">无法播放此频道，请尝试其他频道</string>
-    <string name="controls_hint">触屏：点击画面显示/隐藏列表，上下滑动换台　遥控器：确定/菜单键显隐列表，上下键换台，右键收起列表</string>
+    <string name="controls_hint">触屏：点击显隐列表，长按呼出底栏，上下滑换台　遥控器：短按菜单显隐列表，长按菜单呼出底栏，无操作10秒自动隐藏</string>
+    <string name="quick_bar_hint">遥控器左右键选择，确定键切换，上键/返回键关闭（10秒无操作自动隐藏）</string>
+    <string name="quick_quality_button">分辨率：%1$s</string>
+    <string name="quick_quality_default">分辨率：自动</string>
+    <string name="quality_title">切换分辨率 / 清晰度</string>
     <string name="retry">重新加载</string>
     <string name="display_mode_title">画面比例</string>
     <string name="display_mode_default">画面：自适应</string>
@@ -27,5 +65,17 @@
         <item>拉伸</item>
         <item>16:9</item>
         <item>4:3</item>
+    </string-array>
+    <string-array name="video_qualities">
+        <item>自动（高清优先）</item>
+        <item>超清（HEVC 优先）</item>
+        <item>高清（H.264）</item>
+        <item>标清（流畅）</item>
+    </string-array>
+    <string-array name="video_quality_short_labels">
+        <item>自动</item>
+        <item>超清</item>
+        <item>高清</item>
+        <item>标清</item>
     </string-array>
 </resources>

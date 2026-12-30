@@ -39,7 +39,7 @@
                 android:textStyle="bold" />
 
             <Button
-                android:id="@+id/source_button"
+                android:id="@+id/settings_button"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:minHeight="0dp"
@@ -49,13 +49,13 @@
                 android:focusable="true"
                 android:maxLines="1"
                 android:nextFocusDown="@id/channel_search"
-                android:nextFocusLeft="@id/source_button"
+                android:nextFocusLeft="@id/settings_button"
                 android:paddingLeft="@dimen/control_horizontal_padding"
                 android:paddingTop="4dp"
                 android:paddingRight="@dimen/control_horizontal_padding"
                 android:paddingBottom="4dp"
                 android:singleLine="true"
-                android:text="@string/source_default"
+                android:text="@string/settings_button"
                 android:textColor="@color/text_primary"
                 android:textSize="@dimen/control_text_size" />
         </LinearLayout>
@@ -72,7 +72,7 @@
             android:maxLines="1"
             android:nextFocusDown="@id/channel_list"
             android:nextFocusLeft="@id/channel_search"
-            android:nextFocusUp="@id/source_button"
+            android:nextFocusUp="@id/settings_button"
             android:paddingLeft="@dimen/control_horizontal_padding"
             android:paddingRight="@dimen/control_horizontal_padding"
             android:singleLine="true"
@@ -170,6 +170,82 @@
             android:layout_height="wrap_content"
             android:layout_marginTop="@dimen/info_spacing"
             android:text="@string/controls_hint"
+            android:textColor="@color/text_secondary"
+            android:textSize="@dimen/hint_text_size" />
+    </LinearLayout>
+
+    <LinearLayout
+        android:id="@+id/quick_bar"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_gravity="bottom"
+        android:background="#E607131B"
+        android:orientation="vertical"
+        android:padding="@dimen/info_padding"
+        android:visibility="gone">
+
+        <TextView
+            android:id="@+id/quick_bar_title"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:textColor="@color/text_primary"
+            android:textSize="@dimen/status_text_size"
+            android:textStyle="bold" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="@dimen/control_height"
+            android:layout_marginTop="@dimen/control_spacing"
+            android:orientation="horizontal">
+
+            <Button
+                android:id="@+id/quick_quality_button"
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_weight="1"
+                android:layout_marginRight="@dimen/control_spacing"
+                android:background="@drawable/button_background"
+                android:focusable="true"
+                android:nextFocusLeft="@id/quick_quality_button"
+                android:nextFocusRight="@id/quick_aspect_button"
+                android:text="@string/quick_quality_default"
+                android:textColor="@color/text_primary"
+                android:textSize="@dimen/control_text_size" />
+
+            <Button
+                android:id="@+id/quick_aspect_button"
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_weight="1"
+                android:layout_marginRight="@dimen/control_spacing"
+                android:background="@drawable/button_background"
+                android:focusable="true"
+                android:nextFocusLeft="@id/quick_quality_button"
+                android:nextFocusRight="@id/quick_settings_button"
+                android:text="@string/display_mode_default"
+                android:textColor="@color/text_primary"
+                android:textSize="@dimen/control_text_size" />
+
+            <Button
+                android:id="@+id/quick_settings_button"
+                android:layout_width="wrap_content"
+                android:layout_height="match_parent"
+                android:background="@drawable/button_background"
+                android:focusable="true"
+                android:nextFocusLeft="@id/quick_aspect_button"
+                android:nextFocusRight="@id/quick_settings_button"
+                android:paddingLeft="18dp"
+                android:paddingRight="18dp"
+                android:text="@string/settings_button"
+                android:textColor="@color/text_primary"
+                android:textSize="@dimen/control_text_size" />
+        </LinearLayout>
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="@dimen/info_spacing"
+            android:text="@string/quick_bar_hint"
             android:textColor="@color/text_secondary"
             android:textSize="@dimen/hint_text_size" />
     </LinearLayout>
