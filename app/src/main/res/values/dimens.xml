@@ -6,6 +6,9 @@
     <dimen name="panel_padding">10dp</dimen>
     <dimen name="panel_title_text_size">20sp</dimen>
     <dimen name="panel_title_spacing">5dp</dimen>
+    <dimen name="category_bar_height">34dp</dimen>
+    <dimen name="category_tab_text_size">13sp</dimen>
+    <dimen name="category_tab_horizontal_padding">8dp</dimen>
     <dimen name="control_height">42dp</dimen>
     <dimen name="control_spacing">5dp</dimen>
     <dimen name="control_horizontal_padding">12dp</dimen>

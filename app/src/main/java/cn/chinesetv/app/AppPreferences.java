@@ -10,6 +10,11 @@ final class AppPreferences {
     static final String PLAYLIST_SOURCE_KEY = "playlist_source";
     static final String LAST_CHANNEL_URL_KEY = "last_channel_url";
     static final String LAST_CHANNEL_NAME_KEY = "last_channel_name";
+    static final String LAST_CHANNEL_GROUP_KEY = "last_channel_group";
+    static final String LAST_CHANNEL_MIGU_PID_KEY = "last_channel_migu_pid";
+    static final String LAST_CHANNEL_USER_AGENT_KEY = "last_channel_user_agent";
+    static final String LAST_CHANNEL_REFERER_KEY = "last_channel_referer";
+    static final String LAST_CATEGORY_KEY = "last_category";
 
     static final int QUALITY_AUTO = 0;
     static final int QUALITY_UHD = 1;
@@ -61,5 +66,63 @@ final class AppPreferences {
             quality = QUALITY_AUTO;
         }
         get(context).edit().putInt(VIDEO_QUALITY_KEY, quality).apply();
+    }
+
+    static int getLastCategory(Context context) {
+        int category = get(context).getInt(LAST_CATEGORY_KEY, ChannelCategory.ALL);
+        if (category < 0 || category >= ChannelCategory.COUNT) {
+            return ChannelCategory.ALL;
+        }
+        return category;
+    }
+
+    static void saveLastPlayedChannel(Context context, Channel channel, int category, boolean syncCommit) {
+        if (channel == null) {
+            return;
+        }
+        int safeCategory = (category >= 0 && category < ChannelCategory.COUNT)
+                ? category
+                : ChannelCategory.ALL;
+        SharedPreferences.Editor editor = get(context).edit()
+                .putString(LAST_CHANNEL_URL_KEY, channel.url)
+                .putString(LAST_CHANNEL_NAME_KEY, channel.name)
+                .putString(LAST_CHANNEL_GROUP_KEY, channel.groupTitle != null ? channel.groupTitle : "")
+                .putString(LAST_CHANNEL_MIGU_PID_KEY, channel.miguPid != null ? channel.miguPid : "")
+                .putString(LAST_CHANNEL_USER_AGENT_KEY, channel.userAgent != null ? channel.userAgent : "")
+                .putString(LAST_CHANNEL_REFERER_KEY, channel.referer != null ? channel.referer : "")
+                .putInt(LAST_CATEGORY_KEY, safeCategory);
+        if (syncCommit) {
+            editor.commit();
+        } else {
+            editor.apply();
+        }
+    }
+
+    static Channel getLastPlayedChannel(Context context) {
+        SharedPreferences prefs = get(context);
+        String url = prefs.getString(LAST_CHANNEL_URL_KEY, null);
+        String name = prefs.getString(LAST_CHANNEL_NAME_KEY, null);
+        if (url == null || url.length() == 0 || name == null || name.length() == 0) {
+            return null;
+        }
+        String group = prefs.getString(LAST_CHANNEL_GROUP_KEY, "");
+        String miguPid = prefs.getString(LAST_CHANNEL_MIGU_PID_KEY, "");
+        if (miguPid != null && miguPid.length() > 0) {
+            return Channel.forMigu(name, miguPid, group);
+        }
+        if (url.startsWith(Channel.MIGU_SCHEME_PREFIX)) {
+            String pid = url.substring(Channel.MIGU_SCHEME_PREFIX.length());
+            if (pid.length() > 0) {
+                return Channel.forMigu(name, pid, group);
+            }
+        }
+        String userAgent = prefs.getString(LAST_CHANNEL_USER_AGENT_KEY, "");
+        String referer = prefs.getString(LAST_CHANNEL_REFERER_KEY, "");
+        return new Channel(
+                name,
+                url,
+                group,
+                userAgent != null && userAgent.length() > 0 ? userAgent : null,
+                referer != null && referer.length() > 0 ? referer : null);
     }
 }

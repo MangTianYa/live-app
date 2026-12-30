@@ -4,8 +4,8 @@ import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.DialogInterface;
 import android.content.Intent;
-import android.content.SharedPreferences;
 import android.content.res.Configuration;
+import android.graphics.Typeface;
 import android.os.AsyncTask;
 import android.os.Bundle;
 import android.os.Handler;
@@ -13,7 +13,9 @@ import android.os.Looper;
 import android.text.Editable;
 import android.text.TextWatcher;
 import android.util.DisplayMetrics;
+import android.util.TypedValue;
 import android.view.GestureDetector;
+import android.view.Gravity;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.View;
@@ -24,13 +26,17 @@ import android.widget.AdapterView;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.FrameLayout;
+import android.widget.HorizontalScrollView;
+import android.widget.LinearLayout;
 import android.widget.ListView;
 import android.widget.TextView;
 
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 public final class MainActivity extends Activity {
     private static final int SWIPE_DISTANCE_DP = 64;
@@ -41,7 +47,9 @@ public final class MainActivity extends Activity {
     private static final long VIDEO_CHECK_DELAY_MS = 2500L;
 
     private final List<Channel> allChannels = new ArrayList<Channel>();
+    private final List<Channel> syncedGuangdongChannels = new ArrayList<Channel>();
     private final List<Channel> visibleChannels = new ArrayList<Channel>();
+    private final TextView[] categoryTabViews = new TextView[ChannelCategory.COUNT];
     private final Handler uiHandler = new Handler(Looper.getMainLooper());
 
     private final Runnable hideAllOverlaysRunnable = new Runnable() {
@@ -82,6 +90,10 @@ public final class MainActivity extends Activity {
     private View channelPanel;
     private View infoBar;
     private View quickBar;
+    private TextView panelTitleView;
+    private TextView emptyChannelsView;
+    private HorizontalScrollView categoryScroll;
+    private LinearLayout categoryTabsContainer;
     private ListView channelList;
     private EditText searchView;
     private TextView statusView;
@@ -94,6 +106,8 @@ public final class MainActivity extends Activity {
     private Button quickSettingsButton;
     private ChannelAdapter adapter;
     private PlaylistSource selectedSource = PlaylistSource.AUTO;
+    private PlaylistSource activeLoadedSource;
+    private int selectedCategory = ChannelCategory.ALL;
     private int selectedDisplayMode = AspectRatioVideoView.MODE_FIT;
     private int selectedQuality = AppPreferences.QUALITY_AUTO;
     private int activeQualitySnapshot = AppPreferences.QUALITY_AUTO;
@@ -101,12 +115,15 @@ public final class MainActivity extends Activity {
     private int currentVideoWidth;
     private int currentVideoHeight;
     private boolean loading;
+    private boolean guangdongSyncReady;
+    private boolean guangdongSyncing;
     private boolean dialogOpen;
     private boolean menuLongPressTriggered;
     private boolean menuKeyTracking;
     private boolean h264FallbackAttempted;
     private boolean stoppedInBackground;
     private int loadGeneration;
+    private int guangdongSyncGeneration;
     private int playGeneration;
 
     @Override
@@ -120,6 +137,10 @@ public final class MainActivity extends Activity {
         channelPanel = findViewById(R.id.channel_panel);
         infoBar = findViewById(R.id.info_bar);
         quickBar = findViewById(R.id.quick_bar);
+        panelTitleView = (TextView) findViewById(R.id.panel_title);
+        emptyChannelsView = (TextView) findViewById(R.id.empty_channels);
+        categoryScroll = (HorizontalScrollView) findViewById(R.id.category_scroll);
+        categoryTabsContainer = (LinearLayout) findViewById(R.id.category_tabs);
         channelList = (ListView) findViewById(R.id.channel_list);
         searchView = (EditText) findViewById(R.id.channel_search);
         statusView = (TextView) findViewById(R.id.status);
@@ -174,9 +195,11 @@ public final class MainActivity extends Activity {
         });
 
         selectedSource = AppPreferences.getSelectedSource(this);
+        selectedCategory = AppPreferences.getLastCategory(this);
         setDisplayMode(AppPreferences.getDisplayMode(this));
         setVideoQuality(AppPreferences.getVideoQuality(this));
 
+        setupCategoryBar();
         configureTouchControls();
         adaptLayoutToScreen();
 
@@ -215,7 +238,7 @@ public final class MainActivity extends Activity {
         retryButton.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View view) {
-                loadChannels(false);
+                loadChannels(true, false, true);
             }
         });
         View.OnClickListener displayModeClick = new View.OnClickListener() {
@@ -233,8 +256,134 @@ public final class MainActivity extends Activity {
             }
         });
 
-        loadChannels(false);
+        loadChannels(false, false, false);
         checkForUpdateSilently();
+    }
+
+    private void setupCategoryBar() {
+        View prevButton = findViewById(R.id.category_prev);
+        View nextButton = findViewById(R.id.category_next);
+        prevButton.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View view) {
+                switchCategory(-1);
+            }
+        });
+        nextButton.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View view) {
+                switchCategory(1);
+            }
+        });
+
+        categoryTabsContainer.removeAllViews();
+        float textSizePx = getResources().getDimension(R.dimen.category_tab_text_size);
+        int horizontalPadding = getResources().getDimensionPixelSize(
+                R.dimen.category_tab_horizontal_padding);
+        int tabSpacing = getResources().getDimensionPixelSize(R.dimen.channel_spacing);
+
+        for (int i = 0; i < ChannelCategory.COUNT; i++) {
+            final int categoryIndex = i;
+            TextView tab = new TextView(this);
+            tab.setText(ChannelCategory.LABELS[i]);
+            tab.setTextSize(TypedValue.COMPLEX_UNIT_PX, textSizePx);
+            tab.setGravity(Gravity.CENTER);
+            tab.setSingleLine(true);
+            tab.setClickable(true);
+            tab.setFocusable(false);
+            tab.setBackgroundResource(R.drawable.category_tab_background);
+            tab.setPadding(horizontalPadding, 0, horizontalPadding, 0);
+
+            LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT);
+            if (i < ChannelCategory.COUNT - 1) {
+                params.rightMargin = tabSpacing;
+            }
+            tab.setLayoutParams(params);
+            tab.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View view) {
+                    selectCategory(categoryIndex);
+                }
+            });
+            categoryTabViews[i] = tab;
+            categoryTabsContainer.addView(tab);
+        }
+        updateCategoryTabStyles();
+    }
+
+    private void switchCategory(int delta) {
+        int next = (selectedCategory + delta + ChannelCategory.COUNT) % ChannelCategory.COUNT;
+        selectCategory(next);
+    }
+
+    private void selectCategory(int category) {
+        if (category < 0 || category >= ChannelCategory.COUNT) {
+            category = ChannelCategory.ALL;
+        }
+        selectedCategory = category;
+        updateCategoryTabStyles();
+        filterChannels(searchView.getText().toString());
+        if (selectedCategory == ChannelCategory.GUANGDONG) {
+            if (!guangdongSyncReady && !guangdongSyncing && !loading) {
+                syncGuangdongChannels(activeLoadedSource, false);
+            }
+            if (guangdongSyncing) {
+                statusView.setText(R.string.syncing_guangdong_channels);
+            }
+        }
+        if (channelPanel.getVisibility() == View.VISIBLE) {
+            focusChannelListOrEmpty();
+        }
+        resetAutoHideTimer();
+    }
+
+    private void updateCategoryTabStyles() {
+        int activeTextColor = getResources().getColor(R.color.accent_dark);
+        int inactiveTextColor = getResources().getColor(R.color.text_secondary);
+        for (int i = 0; i < ChannelCategory.COUNT; i++) {
+            TextView tab = categoryTabViews[i];
+            if (tab == null) {
+                continue;
+            }
+            boolean selected = (i == selectedCategory);
+            tab.setSelected(selected);
+            tab.setTextColor(selected ? activeTextColor : inactiveTextColor);
+            tab.setTypeface(selected ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
+        }
+        scrollActiveCategoryTabIntoView();
+    }
+
+    private void scrollActiveCategoryTabIntoView() {
+        final TextView activeTab = (selectedCategory >= 0 && selectedCategory < ChannelCategory.COUNT)
+                ? categoryTabViews[selectedCategory]
+                : null;
+        if (activeTab == null || categoryScroll == null) {
+            return;
+        }
+        categoryScroll.post(new Runnable() {
+            @Override
+            public void run() {
+                int scrollWidth = categoryScroll.getWidth();
+                if (scrollWidth <= 0) {
+                    return;
+                }
+                int targetX = activeTab.getLeft() - (scrollWidth - activeTab.getWidth()) / 2;
+                if (targetX < 0) {
+                    targetX = 0;
+                }
+                categoryScroll.smoothScrollTo(targetX, 0);
+            }
+        });
+    }
+
+    private void focusChannelListOrEmpty() {
+        if (!visibleChannels.isEmpty()) {
+            channelList.requestFocus();
+        } else {
+            emptyChannelsView.requestFocus();
+        }
     }
 
     private void openSettings() {
@@ -269,7 +418,7 @@ public final class MainActivity extends Activity {
         }
         if (sourceChanged) {
             stoppedInBackground = false;
-            loadChannels(true);
+            loadChannels(true, true, false);
         } else if (qualityChanged && playingChannel != null) {
             stoppedInBackground = false;
             replayCurrentChannel();
@@ -466,9 +615,11 @@ public final class MainActivity extends Activity {
     public void onConfigurationChanged(Configuration newConfig) {
         super.onConfigurationChanged(newConfig);
         adaptLayoutToScreen();
+        scrollActiveCategoryTabIntoView();
     }
 
-    private void loadChannels(boolean force) {
+    private void loadChannels(boolean force, final boolean resetCategory,
+                              final boolean forceRefreshGuangdong) {
         if (!force && loading) {
             return;
         }
@@ -496,8 +647,13 @@ public final class MainActivity extends Activity {
                 }
                 loading = false;
                 retryButton.setEnabled(true);
+                activeLoadedSource = result.activeSource;
                 allChannels.clear();
                 allChannels.addAll(result.channels);
+                if (resetCategory) {
+                    selectedCategory = ChannelCategory.ALL;
+                    updateCategoryTabStyles();
+                }
                 filterChannels(searchView.getText().toString());
                 if (result.fallbackUsed) {
                     statusView.setText(requestedSource.isAuto()
@@ -509,9 +665,22 @@ public final class MainActivity extends Activity {
                             result.activeSource.label,
                             allChannels.size()));
                 }
-                int savedChannelPosition = findSavedChannelPosition();
-                if (savedChannelPosition >= 0) {
-                    playChannel(savedChannelPosition);
+
+                syncGuangdongChannels(result.activeSource, forceRefreshGuangdong);
+
+                Channel savedChannel = AppPreferences.getLastPlayedChannel(MainActivity.this);
+                Channel matched = findChannelMatch(allChannels, savedChannel);
+                if (matched != null) {
+                    int visiblePos = indexOfChannel(visibleChannels, matched);
+                    if (visiblePos >= 0) {
+                        playChannel(visiblePos);
+                    } else {
+                        adapter.setPlayingChannel(matched);
+                        playResolvedChannel(matched);
+                    }
+                } else if (!resetCategory && savedChannel != null) {
+                    adapter.setPlayingChannel(savedChannel);
+                    playResolvedChannel(savedChannel);
                 } else if (!visibleChannels.isEmpty()) {
                     channelList.setSelection(0);
                     channelList.requestFocus();
@@ -521,11 +690,57 @@ public final class MainActivity extends Activity {
         }.executeOnExecutor(AsyncTask.THREAD_POOL_EXECUTOR);
     }
 
+    private void syncGuangdongChannels(final PlaylistSource loadedSource, final boolean forceRefresh) {
+        if (forceRefresh) {
+            GuangdongChannelSyncer.clearCache();
+            guangdongSyncReady = false;
+        }
+        final int generation = ++guangdongSyncGeneration;
+        final List<Channel> currentSnapshot = new ArrayList<Channel>(allChannels);
+        guangdongSyncing = true;
+
+        new AsyncTask<Void, Void, List<Channel>>() {
+            @Override
+            protected List<Channel> doInBackground(Void... ignored) {
+                try {
+                    return GuangdongChannelSyncer.syncAllSources(
+                            loadedSource, currentSnapshot, forceRefresh);
+                } catch (Exception ignoredError) {
+                    return null;
+                }
+            }
+
+            @Override
+            protected void onPostExecute(List<Channel> synced) {
+                if (isFinishing() || generation != guangdongSyncGeneration) {
+                    return;
+                }
+                guangdongSyncing = false;
+                if (synced != null && !synced.isEmpty()) {
+                    syncedGuangdongChannels.clear();
+                    syncedGuangdongChannels.addAll(synced);
+                    guangdongSyncReady = true;
+                    if (selectedCategory == ChannelCategory.GUANGDONG) {
+                        filterChannels(searchView.getText().toString());
+                        if (playingChannel != null) {
+                            updatePlayingStatusText();
+                        }
+                        if (channelPanel.getVisibility() == View.VISIBLE) {
+                            focusChannelListOrEmpty();
+                        }
+                    }
+                } else if (selectedCategory == ChannelCategory.GUANGDONG && playingChannel != null) {
+                    updatePlayingStatusText();
+                }
+            }
+        }.executeOnExecutor(AsyncTask.THREAD_POOL_EXECUTOR);
+    }
+
     private void replayCurrentChannel() {
         if (playingChannel == null) {
             return;
         }
-        int position = visibleChannels.indexOf(playingChannel);
+        int position = indexOfChannel(visibleChannels, playingChannel);
         if (position >= 0) {
             playChannel(position);
         } else {
@@ -558,10 +773,7 @@ public final class MainActivity extends Activity {
         final int generation = ++playGeneration;
 
         uiHandler.removeCallbacks(checkVideoRenderedRunnable);
-        AppPreferences.get(this).edit()
-                .putString(AppPreferences.LAST_CHANNEL_URL_KEY, channel.url)
-                .putString(AppPreferences.LAST_CHANNEL_NAME_KEY, channel.name)
-                .apply();
+        saveLastPlayedChannel(false);
         if (quickBar.getVisibility() != View.VISIBLE) {
             infoBar.setVisibility(View.VISIBLE);
         }
@@ -614,46 +826,109 @@ public final class MainActivity extends Activity {
         }
     }
 
-    private int findSavedChannelPosition() {
-        SharedPreferences preferences = AppPreferences.get(this);
-        String savedUrl = preferences.getString(AppPreferences.LAST_CHANNEL_URL_KEY, null);
-        String savedName = preferences.getString(AppPreferences.LAST_CHANNEL_NAME_KEY, null);
-        for (int position = 0; position < visibleChannels.size(); position++) {
-            Channel channel = visibleChannels.get(position);
-            if (savedUrl != null && savedUrl.equals(channel.url)) {
-                return position;
+    private void saveLastPlayedChannel(boolean syncCommit) {
+        if (playingChannel != null) {
+            AppPreferences.saveLastPlayedChannel(this, playingChannel, selectedCategory, syncCommit);
+        }
+    }
+
+    private static Channel findChannelMatch(List<Channel> channels, Channel target) {
+        if (channels == null || target == null) {
+            return null;
+        }
+        for (Channel channel : channels) {
+            if (channel.sameStream(target)) {
+                return channel;
             }
         }
-        for (int position = 0; position < visibleChannels.size(); position++) {
-            Channel channel = visibleChannels.get(position);
-            if (savedName != null && savedName.equals(channel.name)) {
-                return position;
+        if (target.name != null && target.name.length() > 0) {
+            for (Channel channel : channels) {
+                if (target.name.equals(channel.name)) {
+                    return channel;
+                }
+            }
+        }
+        return null;
+    }
+
+    private static int indexOfChannel(List<Channel> channels, Channel target) {
+        if (channels == null || target == null) {
+            return -1;
+        }
+        for (int i = 0; i < channels.size(); i++) {
+            if (channels.get(i).sameStream(target)) {
+                return i;
             }
         }
         return -1;
     }
 
     private void changeChannel(int direction) {
-        if (visibleChannels.isEmpty()) {
+        if (!visibleChannels.isEmpty()) {
+            int current = indexOfChannel(visibleChannels, playingChannel);
+            int next = current < 0 ? 0
+                    : (current + direction + visibleChannels.size()) % visibleChannels.size();
+            playChannel(next);
             return;
         }
-        int current = visibleChannels.indexOf(playingChannel);
+        if (allChannels.isEmpty()) {
+            return;
+        }
+        int current = indexOfChannel(allChannels, playingChannel);
         int next = current < 0 ? 0
-                : (current + direction + visibleChannels.size()) % visibleChannels.size();
-        playChannel(next);
+                : (current + direction + allChannels.size()) % allChannels.size();
+        Channel target = allChannels.get(next);
+        adapter.setPlayingChannel(target);
+        playResolvedChannel(target);
     }
 
     private void filterChannels(String query) {
         String normalizedQuery = query.trim().toLowerCase();
         visibleChannels.clear();
-        for (Channel channel : allChannels) {
-            if (normalizedQuery.length() == 0
-                    || channel.name.toLowerCase().contains(normalizedQuery)) {
-                visibleChannels.add(channel);
+
+        if (selectedCategory == ChannelCategory.GUANGDONG) {
+            if (guangdongSyncReady && !syncedGuangdongChannels.isEmpty()) {
+                for (Channel channel : syncedGuangdongChannels) {
+                    if (normalizedQuery.length() == 0
+                            || channel.name.toLowerCase().contains(normalizedQuery)) {
+                        visibleChannels.add(channel);
+                    }
+                }
+            } else {
+                Set<String> seenKeys = new HashSet<String>();
+                for (Channel channel : allChannels) {
+                    if (!ChannelCategory.isGuangdong(channel)) {
+                        continue;
+                    }
+                    String dedupeKey = ChannelCategory.dedupeKey(channel.name);
+                    if (dedupeKey.length() > 0 && !seenKeys.add(dedupeKey)) {
+                        continue;
+                    }
+                    if (normalizedQuery.length() == 0
+                            || channel.name.toLowerCase().contains(normalizedQuery)) {
+                        visibleChannels.add(channel);
+                    }
+                }
+            }
+        } else {
+            for (Channel channel : allChannels) {
+                if (!ChannelCategory.matches(channel, selectedCategory)) {
+                    continue;
+                }
+                if (normalizedQuery.length() == 0
+                        || channel.name.toLowerCase().contains(normalizedQuery)) {
+                    visibleChannels.add(channel);
+                }
             }
         }
+
+        panelTitleView.setText(getString(
+                R.string.panel_title_with_category,
+                ChannelCategory.LABELS[selectedCategory],
+                visibleChannels.size()));
+
         adapter.notifyDataSetChanged();
-        int playingPosition = visibleChannels.indexOf(playingChannel);
+        int playingPosition = indexOfChannel(visibleChannels, playingChannel);
         adapter.setPlayingChannel(playingChannel);
         if (playingPosition >= 0) {
             channelList.setItemChecked(playingPosition, true);
@@ -664,7 +939,21 @@ public final class MainActivity extends Activity {
                 channelList.setSelection(0);
             }
         }
-        channelList.setEmptyView(findViewById(R.id.empty_channels));
+
+        if (visibleChannels.isEmpty()) {
+            if (normalizedQuery.length() > 0) {
+                emptyChannelsView.setText(R.string.no_search_results);
+            } else if (allChannels.isEmpty()) {
+                emptyChannelsView.setText(R.string.empty_channels);
+            } else {
+                emptyChannelsView.setText(R.string.empty_category_channels);
+            }
+            emptyChannelsView.setVisibility(View.VISIBLE);
+            channelList.setVisibility(View.GONE);
+        } else {
+            emptyChannelsView.setVisibility(View.GONE);
+            channelList.setVisibility(View.VISIBLE);
+        }
     }
 
     private void showChannelPanel(boolean show) {
@@ -673,12 +962,13 @@ public final class MainActivity extends Activity {
             channelPanel.setVisibility(View.VISIBLE);
             updateInfoBarMargin(true);
             infoBar.setVisibility(View.VISIBLE);
-            int playingPosition = visibleChannels.indexOf(playingChannel);
+            scrollActiveCategoryTabIntoView();
+            int playingPosition = indexOfChannel(visibleChannels, playingChannel);
             int selection = playingPosition >= 0 ? playingPosition : 0;
             if (!visibleChannels.isEmpty()) {
                 channelList.setSelection(selection);
             }
-            channelList.requestFocus();
+            focusChannelListOrEmpty();
         } else {
             channelPanel.setVisibility(View.GONE);
             updateInfoBarMargin(false);
@@ -818,10 +1108,12 @@ public final class MainActivity extends Activity {
         }
 
         if (channelPanel.getVisibility() == View.VISIBLE) {
-            if (keyCode == KeyEvent.KEYCODE_DPAD_RIGHT && playingChannel != null) {
+            if (keyCode == KeyEvent.KEYCODE_DPAD_LEFT || keyCode == KeyEvent.KEYCODE_DPAD_RIGHT) {
                 View focused = getCurrentFocus();
-                if (focused != searchView && focused != displayModeButton) {
-                    showChannelPanel(false);
+                if (focused != searchView
+                        && focused != displayModeButton
+                        && focused != retryButton) {
+                    switchCategory(keyCode == KeyEvent.KEYCODE_DPAD_LEFT ? -1 : 1);
                     return true;
                 }
             }
@@ -863,6 +1155,7 @@ public final class MainActivity extends Activity {
         } else if (channelPanel.getVisibility() == View.VISIBLE && playingChannel != null) {
             showChannelPanel(false);
         } else {
+            saveLastPlayedChannel(true);
             super.onBackPressed();
         }
     }
@@ -880,6 +1173,7 @@ public final class MainActivity extends Activity {
     @Override
     protected void onPause() {
         super.onPause();
+        saveLastPlayedChannel(false);
         cancelAutoHideTimer();
         uiHandler.removeCallbacks(menuLongPressRunnable);
         uiHandler.removeCallbacks(checkVideoRenderedRunnable);
@@ -889,6 +1183,7 @@ public final class MainActivity extends Activity {
     @Override
     protected void onStop() {
         super.onStop();
+        saveLastPlayedChannel(true);
         cancelAutoHideTimer();
         uiHandler.removeCallbacks(menuLongPressRunnable);
         uiHandler.removeCallbacks(checkVideoRenderedRunnable);
@@ -901,6 +1196,7 @@ public final class MainActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        saveLastPlayedChannel(true);
         super.onDestroy();
         videoView.releasePlayer();
     }

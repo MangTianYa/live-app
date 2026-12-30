@@ -49,7 +49,7 @@ final class ChannelAdapter extends BaseAdapter {
             view = (TextView) inflater.inflate(R.layout.channel_item, parent, false);
         }
         Channel channel = getItem(position);
-        boolean playing = channel == playingChannel;
+        boolean playing = channel != null && channel.sameStream(playingChannel);
         view.setText((playing ? "▶ " : "") + (position + 1) + ".  " + channel.name);
         view.setActivated(playing);
         view.setTextColor(playing ? Color.rgb(255, 224, 149) : Color.WHITE);

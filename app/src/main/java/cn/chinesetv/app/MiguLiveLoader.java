@@ -36,16 +36,16 @@ final class MiguLiveLoader {
     static final String ANDROID_USER_AGENT =
             "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36";
 
-    private static final String[] CATEGORY_IDS = new String[] {
-            "1ff892f2b5ab4a79be6e25b69d2f5d05", // 央视
-            "0847b3f6c08a4ca28f85ba5701268424", // 卫视
-            "7538163cdac044398cb292ecf75db4e0", // 体育
-            "855e9adc91b04ea18ef3f2dbd43f495b", // 地方
-            "10b0d04cb23d4ac5945c4bc77c7ac44e", // 影视
-            "fc2f5b8fd7db43ff88c4243e731ecede", // 少儿
-            "c584f67ad63f4bc983c31de3a9be977c", // 新闻
-            "e1165138bdaa44b9a3138d74af6c6673", // 纪实
-            "af72267483d94275995a4498b2799ecd"  // 教育
+    private static final String[][] CATEGORIES = new String[][] {
+            {"1ff892f2b5ab4a79be6e25b69d2f5d05", "央视"},
+            {"0847b3f6c08a4ca28f85ba5701268424", "卫视"},
+            {"7538163cdac044398cb292ecf75db4e0", "体育"},
+            {"855e9adc91b04ea18ef3f2dbd43f495b", "地方"},
+            {"10b0d04cb23d4ac5945c4bc77c7ac44e", "影视"},
+            {"fc2f5b8fd7db43ff88c4243e731ecede", "少儿"},
+            {"c584f67ad63f4bc983c31de3a9be977c", "新闻"},
+            {"e1165138bdaa44b9a3138d74af6c6673", "纪实"},
+            {"af72267483d94275995a4498b2799ecd", "教育"}
     };
 
     private static final Set<String> EXCLUDED_NAMES = new HashSet<String>();
@@ -84,9 +84,9 @@ final class MiguLiveLoader {
         Set<String> seenPids = new HashSet<String>();
         IOException lastError = null;
 
-        for (String categoryId : CATEGORY_IDS) {
+        for (String[] category : CATEGORIES) {
             try {
-                fetchCategoryChannels(categoryId, channels, seenPids);
+                fetchCategoryChannels(category[0], category[1], channels, seenPids);
             } catch (IOException e) {
                 lastError = e;
             }
@@ -101,7 +101,8 @@ final class MiguLiveLoader {
         return channels;
     }
 
-    private static void fetchCategoryChannels(String categoryId, List<Channel> out, Set<String> seenPids)
+    private static void fetchCategoryChannels(String categoryId, String groupTitle,
+                                              List<Channel> out, Set<String> seenPids)
             throws IOException {
         String apiUrl = "https://program-sc.miguvideo.com/live/v2/tv-data/" + categoryId;
         HttpURLConnection connection = (HttpURLConnection) new URL(apiUrl).openConnection();
@@ -147,7 +148,7 @@ final class MiguLiveLoader {
                     continue;
                 }
                 seenPids.add(pid);
-                out.add(Channel.forMigu(name, pid));
+                out.add(Channel.forMigu(name, pid, groupTitle));
             }
         } catch (IOException e) {
             throw e;

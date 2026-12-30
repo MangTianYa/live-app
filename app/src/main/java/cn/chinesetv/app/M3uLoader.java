@@ -62,7 +62,7 @@ final class M3uLoader {
         return new LoadResult(fallbackChannels(), null, true);
     }
 
-    private static List<Channel> tryLoadSource(PlaylistSource source) {
+    static List<Channel> tryLoadSource(PlaylistSource source) {
         if (source.isMiguDirect()) {
             try {
                 return MiguLiveLoader.loadChannels();
@@ -123,13 +123,14 @@ final class M3uLoader {
 
     static List<Channel> fallbackChannels() {
         List<Channel> channels = new ArrayList<Channel>();
-        channels.add(Channel.forMigu("CCTV-1 综合", "608807420"));
-        channels.add(Channel.forMigu("CCTV-5 体育", "641886683"));
-        channels.add(Channel.forMigu("CCTV-13 新闻", "608807423"));
-        channels.add(Channel.forMigu("东方卫视", "651632648"));
-        channels.add(Channel.forMigu("北京卫视", "630287636"));
-        channels.add(Channel.forMigu("江苏卫视", "623899368"));
-        channels.add(new Channel("浙江卫视", "http://ali-m-l.cztv.com/channels/lantian/channel001/1080p.m3u8"));
+        channels.add(Channel.forMigu("CCTV-1 综合", "608807420", "央视"));
+        channels.add(Channel.forMigu("CCTV-5 体育", "641886683", "央视"));
+        channels.add(Channel.forMigu("CCTV-13 新闻", "608807423", "央视"));
+        channels.add(Channel.forMigu("东方卫视", "651632648", "卫视"));
+        channels.add(Channel.forMigu("北京卫视", "630287636", "卫视"));
+        channels.add(Channel.forMigu("江苏卫视", "623899368", "卫视"));
+        channels.add(Channel.forMigu("广东卫视", "608831231", "卫视"));
+        channels.add(new Channel("浙江卫视", "http://ali-m-l.cztv.com/channels/lantian/channel001/1080p.m3u8", "卫视"));
         return channels;
     }
 
@@ -139,6 +140,7 @@ final class M3uLoader {
         BufferedReader reader = new BufferedReader(new InputStreamReader(input, "UTF-8"));
         String pendingName = null;
         String pendingId = null;
+        String pendingGroupTitle = null;
         String pendingUserAgent = null;
         String pendingReferer = null;
         boolean skipPending = false;
@@ -152,10 +154,10 @@ final class M3uLoader {
                 int comma = line.lastIndexOf(',');
                 pendingName = comma >= 0 ? line.substring(comma + 1).trim() : "未命名频道";
                 pendingId = extractGroup(TVG_ID_PATTERN, line);
-                String groupTitle = extractGroup(GROUP_TITLE_PATTERN, line);
+                pendingGroupTitle = extractGroup(GROUP_TITLE_PATTERN, line);
                 pendingUserAgent = extractGroup(USER_AGENT_PATTERN, line);
                 pendingReferer = extractGroup(REFERER_PATTERN, line);
-                skipPending = isPlaceholderEntry(pendingId, groupTitle, pendingName);
+                skipPending = isPlaceholderEntry(pendingId, pendingGroupTitle, pendingName);
             } else if (pendingName != null && line.startsWith("#EXTVLCOPT:")) {
                 String option = line.substring("#EXTVLCOPT:".length()).trim();
                 if (option.startsWith("http-user-agent=")) {
@@ -174,6 +176,7 @@ final class M3uLoader {
                     Channel channel = new Channel(
                             ChannelNameTranslator.translate(pendingId, pendingName),
                             streamUrl,
+                            pendingGroupTitle,
                             pendingUserAgent,
                             pendingReferer);
                     if (isIpv6LiteralUrl(streamUrl)) {
@@ -184,6 +187,7 @@ final class M3uLoader {
                 }
                 pendingName = null;
                 pendingId = null;
+                pendingGroupTitle = null;
                 pendingUserAgent = null;
                 pendingReferer = null;
                 skipPending = false;
