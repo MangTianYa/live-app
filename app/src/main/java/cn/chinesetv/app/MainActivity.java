@@ -45,7 +45,7 @@ public final class MainActivity extends Activity {
     private static final int REQUEST_SETTINGS = 1001;
     private static final long OVERLAY_AUTO_HIDE_MS = 5000L;
     private static final long MENU_LONG_PRESS_MS = 550L;
-    private static final long TRIPLE_TAP_INTERVAL_MS = 380L;
+    private static final long TRIPLE_TAP_INTERVAL_MS = 550L;
     private static final long VIDEO_CHECK_DELAY_MS = 2500L;
 
     private final List<Channel> allChannels = new ArrayList<Channel>();
@@ -1097,6 +1097,40 @@ public final class MainActivity extends Activity {
         lastListDpadTapTimeMs = 0L;
     }
 
+    private void jumpChannelListToEdge(final boolean toTop) {
+        if (visibleChannels.isEmpty()) {
+            return;
+        }
+        final int targetPosition = toTop ? 0 : visibleChannels.size() - 1;
+        hideSoftKeyboard();
+        channelList.requestFocus();
+        if (toTop) {
+            channelList.setSelectionFromTop(0, 0);
+        } else {
+            channelList.setSelection(targetPosition);
+        }
+        channelList.post(new Runnable() {
+            @Override
+            public void run() {
+                if (isFinishing() || visibleChannels.isEmpty()) {
+                    return;
+                }
+                int safeTarget = toTop ? 0 : visibleChannels.size() - 1;
+                if (toTop) {
+                    channelList.setSelectionFromTop(0, 0);
+                } else {
+                    channelList.setSelection(safeTarget);
+                }
+                channelList.requestFocus();
+            }
+        });
+        statusView.setText(toTop ? R.string.jumped_to_top : R.string.jumped_to_bottom);
+        if (quickBar.getVisibility() != View.VISIBLE) {
+            infoBar.setVisibility(View.VISIBLE);
+        }
+        resetAutoHideTimer();
+    }
+
     private void hideSoftKeyboard() {
         InputMethodManager imm = (InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
         if (imm != null && searchView != null) {
@@ -1179,24 +1213,25 @@ public final class MainActivity extends Activity {
 
         if (channelPanel.getVisibility() == View.VISIBLE) {
             View focused = getCurrentFocus();
-            if (keyCode == KeyEvent.KEYCODE_DPAD_UP || keyCode == KeyEvent.KEYCODE_DPAD_DOWN) {
-                if (focused == channelList && !visibleChannels.isEmpty()) {
+            boolean isUpKey = (keyCode == KeyEvent.KEYCODE_DPAD_UP
+                    || keyCode == KeyEvent.KEYCODE_CHANNEL_UP);
+            boolean isDownKey = (keyCode == KeyEvent.KEYCODE_DPAD_DOWN
+                    || keyCode == KeyEvent.KEYCODE_CHANNEL_DOWN);
+            if (isUpKey || isDownKey) {
+                if (!visibleChannels.isEmpty()) {
+                    int normalizedDir = isUpKey ? KeyEvent.KEYCODE_DPAD_UP : KeyEvent.KEYCODE_DPAD_DOWN;
                     long now = SystemClock.uptimeMillis();
-                    if (keyCode == lastListDpadKey
+                    if (normalizedDir == lastListDpadKey
                             && now - lastListDpadTapTimeMs <= TRIPLE_TAP_INTERVAL_MS) {
                         listDpadTapCount++;
                     } else {
-                        lastListDpadKey = keyCode;
+                        lastListDpadKey = normalizedDir;
                         listDpadTapCount = 1;
                     }
                     lastListDpadTapTimeMs = now;
                     if (listDpadTapCount >= 3) {
                         resetListTripleTap();
-                        int targetPosition = (keyCode == KeyEvent.KEYCODE_DPAD_UP)
-                                ? 0
-                                : visibleChannels.size() - 1;
-                        channelList.setSelection(targetPosition);
-                        channelList.requestFocus();
+                        jumpChannelListToEdge(isUpKey);
                         return true;
                     }
                 } else {
