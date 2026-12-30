@@ -105,6 +105,19 @@ final class PlaylistSource {
                             "https://cdn.jsdelivr.net/gh/vbskycn/iptv@master/tv/iptv4.m3u"
                     }),
             new PlaylistSource(
+                    "gd_sz_local",
+                    "广东/深圳地方（每日测活 IPv4）",
+                    "粤深地方",
+                    TYPE_M3U,
+                    true,
+                    false,
+                    new String[] {
+                            "https://gh-proxy.org/https://raw.githubusercontent.com/1115yt/iptv-4k-gd-gz/main/m3u/gd-gz-all.m3u",
+                            "https://gh-proxy.com/https://raw.githubusercontent.com/1115yt/iptv-4k-gd-gz/main/m3u/gd-gz-all.m3u",
+                            "https://hk.gh-proxy.org/https://raw.githubusercontent.com/1115yt/iptv-4k-gd-gz/main/m3u/gd-gz-all.m3u",
+                            "https://raw.githubusercontent.com/1115yt/iptv-4k-gd-gz/main/m3u/gd-gz-all.m3u"
+                    }),
+            new PlaylistSource(
                     "migu_itv_4k",
                     "咪咕移动4K（限移动网）",
                     "移动4K",

@@ -52,6 +52,7 @@
     <string name="playing">正在播放：%1$s</string>
     <string name="playing_with_resolution">正在播放：%1$s（%2$d×%3$d）</string>
     <string name="resolving_channel">正在解析高清源：%1$s…</string>
+    <string name="switching_backup_route">正在切换备用线路：%1$s…</string>
     <string name="play_failed">无法播放此频道，请尝试其他频道</string>
     <string name="controls_hint">触屏：点击显隐列表，长按呼出底栏，上下滑换台　遥控器：菜单键显隐列表，列表内左右切分类，长按菜单呼出底栏（5秒自动隐藏）</string>
     <string name="quick_bar_hint">遥控器左右键选择，确定键切换，上键/返回键关闭（5秒无操作自动隐藏）</string>

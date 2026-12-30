@@ -147,11 +147,20 @@ final class ChannelCategory {
                 }
             }
         }
-        if ("珠江".equals(key)) {
+        if ("珠江".equals(key) || "珠江台".equals(key)) {
             return "广东珠江";
         }
         if ("南方卫视".equals(key)) {
             return "大湾区卫视";
+        }
+        if ("深圳财经".equals(key)) {
+            return "深圳财经生活";
+        }
+        if ("深圳移动电视".equals(key)) {
+            return "深圳移动";
+        }
+        if ("深圳國際".equals(key)) {
+            return "深圳国际";
         }
         return key;
     }
@@ -169,16 +178,34 @@ final class ChannelCategory {
         if ("广东珠江".equals(dedupeKey)) {
             return 3;
         }
-        if (dedupeKey.startsWith("广东")) {
+        if ("深圳都市".equals(dedupeKey)) {
             return 4;
         }
-        if (dedupeKey.startsWith("广州") || dedupeKey.startsWith("深圳")) {
+        if ("深圳电视剧".equals(dedupeKey)) {
             return 5;
         }
-        if (dedupeKey.startsWith("南方") || dedupeKey.contains("嘉佳")) {
+        if ("深圳少儿".equals(dedupeKey)) {
             return 6;
         }
-        return 7;
+        if ("深圳财经生活".equals(dedupeKey)) {
+            return 7;
+        }
+        if ("深圳直播".equals(dedupeKey)) {
+            return 8;
+        }
+        if (dedupeKey.startsWith("深圳")) {
+            return 9;
+        }
+        if (dedupeKey.startsWith("广东")) {
+            return 10;
+        }
+        if (dedupeKey.startsWith("广州")) {
+            return 11;
+        }
+        if (dedupeKey.startsWith("南方") || dedupeKey.contains("嘉佳")) {
+            return 12;
+        }
+        return 13;
     }
 
     static String stripBracketTags(String text) {

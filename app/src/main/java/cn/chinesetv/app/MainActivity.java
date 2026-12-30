@@ -125,6 +125,7 @@ public final class MainActivity extends Activity {
     private int loadGeneration;
     private int guangdongSyncGeneration;
     private int playGeneration;
+    private int activeBackupIndex;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -185,6 +186,9 @@ public final class MainActivity extends Activity {
                         playResolvedChannel(playingChannel, AppPreferences.QUALITY_HD);
                         return;
                     }
+                }
+                if (tryNextBackupRoute()) {
+                    return;
                 }
                 statusView.setText(R.string.play_failed);
                 if (quickBar.getVisibility() != View.VISIBLE) {
@@ -761,7 +765,30 @@ public final class MainActivity extends Activity {
 
     private void playResolvedChannel(final Channel channel) {
         h264FallbackAttempted = false;
+        activeBackupIndex = 0;
         playResolvedChannel(channel, selectedQuality);
+    }
+
+    private boolean tryNextBackupRoute() {
+        if (playingChannel == null
+                || playingChannel.backups == null
+                || activeBackupIndex >= playingChannel.backups.length) {
+            return false;
+        }
+        Channel backup = playingChannel.backups[activeBackupIndex++];
+        if (backup == null) {
+            return false;
+        }
+        statusView.setText(getString(R.string.switching_backup_route, playingChannel.name));
+        if (quickBar.getVisibility() != View.VISIBLE) {
+            infoBar.setVisibility(View.VISIBLE);
+        }
+        currentVideoWidth = 0;
+        currentVideoHeight = 0;
+        videoView.stopStream();
+        resetAutoHideTimer();
+        playStreamTarget(playingChannel, backup, activeQualitySnapshot, ++playGeneration);
+        return true;
     }
 
     private void playResolvedChannel(final Channel channel, final int qualitySnapshot) {
@@ -781,13 +808,18 @@ public final class MainActivity extends Activity {
         videoView.stopStream();
         resetAutoHideTimer();
 
-        if (channel.isMiguDirect()) {
-            statusView.setText(getString(R.string.resolving_channel, channel.name));
+        playStreamTarget(channel, channel, qualitySnapshot, generation);
+    }
+
+    private void playStreamTarget(final Channel displayChannel, final Channel streamTarget,
+                                  final int qualitySnapshot, final int generation) {
+        if (streamTarget.isMiguDirect()) {
+            statusView.setText(getString(R.string.resolving_channel, displayChannel.name));
             new AsyncTask<Void, Void, String>() {
                 @Override
                 protected String doInBackground(Void... ignored) {
                     try {
-                        return MiguLiveLoader.resolvePlayUrl(channel.miguPid, qualitySnapshot);
+                        return MiguLiveLoader.resolvePlayUrl(streamTarget.miguPid, qualitySnapshot);
                     } catch (Exception ignoredError) {
                         return null;
                     }
@@ -799,6 +831,9 @@ public final class MainActivity extends Activity {
                         return;
                     }
                     if (resolvedUrl == null || resolvedUrl.length() == 0) {
+                        if (tryNextBackupRoute()) {
+                            return;
+                        }
                         statusView.setText(R.string.play_failed);
                         if (quickBar.getVisibility() != View.VISIBLE) {
                             infoBar.setVisibility(View.VISIBLE);
@@ -806,15 +841,15 @@ public final class MainActivity extends Activity {
                         resetAutoHideTimer();
                         return;
                     }
-                    statusView.setText(getString(R.string.playing, channel.name));
+                    statusView.setText(getString(R.string.playing, displayChannel.name));
                     Map<String, String> headers = new HashMap<String, String>();
                     headers.put("User-Agent", MiguLiveLoader.ANDROID_USER_AGENT);
                     startVideoPlayback(resolvedUrl, headers);
                 }
             }.executeOnExecutor(AsyncTask.THREAD_POOL_EXECUTOR);
         } else {
-            statusView.setText(getString(R.string.playing, channel.name));
-            startVideoPlayback(channel.url, channel.buildHeaders());
+            statusView.setText(getString(R.string.playing, displayChannel.name));
+            startVideoPlayback(streamTarget.url, streamTarget.buildHeaders());
         }
     }
 

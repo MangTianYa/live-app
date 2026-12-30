@@ -81,11 +81,20 @@ final class M3uLoader {
     }
 
     static List<Channel> load(String playlistUrl, boolean domainAacOnly) throws IOException {
+        return load(playlistUrl, domainAacOnly, false);
+    }
+
+    static List<Channel> loadGuangdongOnly(String playlistUrl) throws IOException {
+        return load(playlistUrl, false, true);
+    }
+
+    private static List<Channel> load(String playlistUrl, boolean domainAacOnly,
+                                      boolean guangdongOnly) throws IOException {
         HttpURLConnection connection = openFollowingRedirects(playlistUrl);
         InputStream input = null;
         try {
             input = connection.getInputStream();
-            return parse(input, domainAacOnly);
+            return parse(input, domainAacOnly, guangdongOnly);
         } finally {
             if (input != null) {
                 input.close();
@@ -134,7 +143,8 @@ final class M3uLoader {
         return channels;
     }
 
-    private static List<Channel> parse(InputStream input, boolean domainAacOnly) throws IOException {
+    private static List<Channel> parse(InputStream input, boolean domainAacOnly,
+                                       boolean guangdongOnly) throws IOException {
         List<Channel> ipv4Channels = new ArrayList<Channel>();
         List<Channel> ipv6Channels = new ArrayList<Channel>();
         BufferedReader reader = new BufferedReader(new InputStreamReader(input, "UTF-8"));
@@ -143,6 +153,7 @@ final class M3uLoader {
         String pendingGroupTitle = null;
         String pendingUserAgent = null;
         String pendingReferer = null;
+        String currentTxtGroup = "";
         boolean skipPending = false;
         String line;
         while ((line = reader.readLine()) != null) {
@@ -179,10 +190,12 @@ final class M3uLoader {
                             pendingGroupTitle,
                             pendingUserAgent,
                             pendingReferer);
-                    if (isIpv6LiteralUrl(streamUrl)) {
-                        ipv6Channels.add(channel);
-                    } else {
-                        ipv4Channels.add(channel);
+                    if (!guangdongOnly || ChannelCategory.isGuangdong(channel)) {
+                        if (isIpv6LiteralUrl(streamUrl)) {
+                            ipv6Channels.add(channel);
+                        } else {
+                            ipv4Channels.add(channel);
+                        }
                     }
                 }
                 pendingName = null;
@@ -191,13 +204,47 @@ final class M3uLoader {
                 pendingUserAgent = null;
                 pendingReferer = null;
                 skipPending = false;
+            } else if (pendingName == null && !line.startsWith("#")) {
+                if (line.endsWith(",#genre#")) {
+                    currentTxtGroup = line.substring(0, line.length() - ",#genre#".length()).trim();
+                    continue;
+                }
+                int comma = line.indexOf(',');
+                if (comma > 0 && comma < line.length() - 1) {
+                    String txtName = line.substring(0, comma).trim();
+                    String txtUrlPart = line.substring(comma + 1).trim();
+                    int hash = txtUrlPart.indexOf('#');
+                    if (hash > 0) {
+                        txtUrlPart = txtUrlPart.substring(0, hash).trim();
+                    }
+                    String streamUrl = normalizeStreamUrl(txtUrlPart);
+                    if (txtName.length() > 0
+                            && !isPlaceholderEntry(null, currentTxtGroup, txtName)
+                            && streamUrl != null
+                            && !isNonStreamUrl(streamUrl)
+                            && (!domainAacOnly || isCompatibleDomainAacUrl(streamUrl))) {
+                        Channel channel = new Channel(
+                                ChannelNameTranslator.translate(null, txtName),
+                                streamUrl,
+                                currentTxtGroup,
+                                null,
+                                null);
+                        if (!guangdongOnly || ChannelCategory.isGuangdong(channel)) {
+                            if (isIpv6LiteralUrl(streamUrl)) {
+                                ipv6Channels.add(channel);
+                            } else {
+                                ipv4Channels.add(channel);
+                            }
+                        }
+                    }
+                }
             }
         }
 
         List<Channel> channels = new ArrayList<Channel>(ipv4Channels.size() + ipv6Channels.size());
         channels.addAll(ipv4Channels);
         channels.addAll(ipv6Channels);
-        if (channels.size() < MIN_VALID_CHANNELS) {
+        if (!guangdongOnly && channels.size() < MIN_VALID_CHANNELS) {
             throw new IOException("Too few channels in playlist: " + channels.size());
         }
         return channels;

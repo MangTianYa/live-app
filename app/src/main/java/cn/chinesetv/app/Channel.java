@@ -12,27 +12,29 @@ final class Channel {
     final String miguPid;
     final String userAgent;
     final String referer;
+    final Channel[] backups;
 
     Channel(String name, String url) {
-        this(name, url, "", null, null, null);
+        this(name, url, "", null, null, null, null);
     }
 
     Channel(String name, String url, String groupTitle) {
-        this(name, url, groupTitle, null, null, null);
+        this(name, url, groupTitle, null, null, null, null);
     }
 
     Channel(String name, String url, String groupTitle, String userAgent, String referer) {
-        this(name, url, groupTitle, null, userAgent, referer);
+        this(name, url, groupTitle, null, userAgent, referer, null);
     }
 
     private Channel(String name, String url, String groupTitle, String miguPid,
-                    String userAgent, String referer) {
+                    String userAgent, String referer, Channel[] backups) {
         this.name = name;
         this.url = url;
         this.groupTitle = groupTitle != null ? groupTitle : "";
         this.miguPid = miguPid;
         this.userAgent = userAgent;
         this.referer = referer;
+        this.backups = backups;
     }
 
     static Channel forMigu(String name, String pid) {
@@ -40,7 +42,14 @@ final class Channel {
     }
 
     static Channel forMigu(String name, String pid, String groupTitle) {
-        return new Channel(name, MIGU_SCHEME_PREFIX + pid, groupTitle, pid, null, null);
+        return new Channel(name, MIGU_SCHEME_PREFIX + pid, groupTitle, pid, null, null, null);
+    }
+
+    Channel withBackups(Channel[] backupList) {
+        if (backupList == null || backupList.length == 0) {
+            return this;
+        }
+        return new Channel(name, url, groupTitle, miguPid, userAgent, referer, backupList);
     }
 
     boolean isMiguDirect() {

@@ -1,5 +1,6 @@
 package cn.chinesetv.app;
 
+import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
@@ -23,13 +24,31 @@ final class GuangdongChannelSyncer {
     private static final long CACHE_TTL_MS = 15L * 60L * 1000L;
     private static final int PROBE_CONNECT_TIMEOUT_MS = 2500;
     private static final int PROBE_READ_TIMEOUT_MS = 2500;
-    private static final int MAX_PROBE_CANDIDATES_PER_CHANNEL = 5;
+    private static final int MAX_PROBE_CANDIDATES_PER_CHANNEL = 6;
+    private static final int MAX_BACKUPS_PER_CHANNEL = 3;
     private static final int MAX_PROBE_REDIRECTS = 3;
+    private static final int MIN_TS_SEGMENT_BYTES = 1024;
     private static final long SOURCE_FETCH_TIMEOUT_MS = 10000L;
-    private static final long PROBE_TASK_TIMEOUT_MS = 4000L;
+    private static final long PROBE_TASK_TIMEOUT_MS = 5000L;
 
     private static final Pattern NUMERIC_IPV4_HOST_PATTERN =
             Pattern.compile("^https?://\\d+\\.\\d+\\.\\d+\\.\\d+(:\\d+)?(/|$)");
+
+    // Daily auto-tested supplemental feeds rich in Shenzhen & Guangdong local terrestrial channels.
+    private static final String[][] SUPPLEMENTAL_GUANGDONG_FEEDS = new String[][] {
+            {
+                    "https://gh-proxy.org/https://raw.githubusercontent.com/CCSH/IPTV/main/live.m3u",
+                    "https://gh-proxy.com/https://raw.githubusercontent.com/CCSH/IPTV/main/live.m3u",
+                    "https://hk.gh-proxy.org/https://raw.githubusercontent.com/CCSH/IPTV/main/live.m3u",
+                    "https://raw.githubusercontent.com/CCSH/IPTV/main/live.m3u"
+            },
+            {
+                    "https://gh-proxy.org/https://raw.githubusercontent.com/CCSH/IPTV/main/others.txt",
+                    "https://gh-proxy.com/https://raw.githubusercontent.com/CCSH/IPTV/main/others.txt",
+                    "https://hk.gh-proxy.org/https://raw.githubusercontent.com/CCSH/IPTV/main/others.txt",
+                    "https://raw.githubusercontent.com/CCSH/IPTV/main/others.txt"
+            }
+    };
 
     private static final Object CACHE_LOCK = new Object();
     private static List<Channel> cachedChannels;
@@ -48,13 +67,13 @@ final class GuangdongChannelSyncer {
     private static final class ProbeResult {
         final Candidate candidate;
         final boolean reachable;
-        final boolean verifiedM3u8;
+        final boolean verifiedSegment;
         final int latencyMs;
 
-        ProbeResult(Candidate candidate, boolean reachable, boolean verifiedM3u8, int latencyMs) {
+        ProbeResult(Candidate candidate, boolean reachable, boolean verifiedSegment, int latencyMs) {
             this.candidate = candidate;
             this.reachable = reachable;
-            this.verifiedM3u8 = verifiedM3u8;
+            this.verifiedSegment = verifiedSegment;
             this.latencyMs = latencyMs;
         }
 
@@ -63,8 +82,8 @@ final class GuangdongChannelSyncer {
                 return -1;
             }
             int score = candidate.staticScore;
-            if (verifiedM3u8) {
-                score += 20;
+            if (verifiedSegment) {
+                score += 25;
             }
             int latencyPenalty = latencyMs / 40;
             if (latencyPenalty > 25) {
@@ -120,6 +139,14 @@ final class GuangdongChannelSyncer {
             Map<String, List<Candidate>> grouped = new LinkedHashMap<String, List<Candidate>>();
             Map<String, Set<String>> seenUrlsByKey = new LinkedHashMap<String, Set<String>>();
 
+            // Seed built-in verified multi-route Shenzhen local terrestrial channels so they are always
+            // probed and available even if a third-party mirror is temporarily slow.
+            collectGuangdongCandidates(
+                    shenzhenVerifiedSeeds(),
+                    1,
+                    grouped,
+                    seenUrlsByKey);
+
             // Submit concurrent fetches for all auto-candidate remote sources not already loaded.
             List<Integer> sourcePriorities = new ArrayList<Integer>();
             List<Future<List<Channel>>> fetchFutures = new ArrayList<Future<List<Channel>>>();
@@ -142,13 +169,25 @@ final class GuangdongChannelSyncer {
                 }));
             }
 
+            // Submit concurrent fetches for supplemental daily-tested Shenzhen/Guangdong feeds.
+            for (int f = 0; f < SUPPLEMENTAL_GUANGDONG_FEEDS.length; f++) {
+                final String[] mirrors = SUPPLEMENTAL_GUANGDONG_FEEDS[f];
+                sourcePriorities.add(Integer.valueOf(PlaylistSource.REMOTE_SOURCES.length + f));
+                fetchFutures.add(pool.submit(new Callable<List<Channel>>() {
+                    @Override
+                    public List<Channel> call() {
+                        return loadGuangdongMirrors(mirrors);
+                    }
+                }));
+            }
+
             // Include channels from currently loaded non-auto source (e.g., China Mobile 4K) if selected.
             if (alreadyLoadedSource != null
                     && !alreadyLoadedSource.autoCandidate
                     && alreadyLoadedChannels != null) {
                 collectGuangdongCandidates(
                         alreadyLoadedChannels,
-                        PlaylistSource.REMOTE_SOURCES.length,
+                        PlaylistSource.REMOTE_SOURCES.length + SUPPLEMENTAL_GUANGDONG_FEEDS.length,
                         grouped,
                         seenUrlsByKey);
             }
@@ -184,7 +223,7 @@ final class GuangdongChannelSyncer {
                 });
             }
 
-            // Probe non-Migu-direct groups concurrently to pick the genuinely highest-availability stream.
+            // Probe non-Migu-direct groups concurrently to pick highest-availability stream + verified backups.
             Map<String, List<Future<ProbeResult>>> probeFuturesByKey =
                     new LinkedHashMap<String, List<Future<ProbeResult>>>();
             for (Map.Entry<String, List<Candidate>> entry : grouped.entrySet()) {
@@ -217,32 +256,53 @@ final class GuangdongChannelSyncer {
                     continue;
                 }
                 Candidate bestStatic = candidates.get(0);
-                fallbackResults.add(new RankedChannel(key, bestStatic.channel, bestStatic.staticScore));
+                fallbackResults.add(new RankedChannel(
+                        key,
+                        attachStaticBackups(candidates),
+                        bestStatic.staticScore));
 
                 if (bestStatic.channel.isMiguDirect()) {
-                    verifiedResults.add(new RankedChannel(key, bestStatic.channel, bestStatic.staticScore));
+                    verifiedResults.add(new RankedChannel(
+                            key,
+                            attachStaticBackups(candidates),
+                            bestStatic.staticScore));
                     continue;
                 }
 
                 List<Future<ProbeResult>> futures = probeFuturesByKey.get(key);
-                ProbeResult bestLive = null;
+                List<ProbeResult> liveResults = new ArrayList<ProbeResult>();
                 if (futures != null) {
                     for (Future<ProbeResult> future : futures) {
                         try {
                             ProbeResult res = future.get(PROBE_TASK_TIMEOUT_MS, TimeUnit.MILLISECONDS);
                             if (res != null && res.reachable) {
-                                if (bestLive == null || res.finalScore() > bestLive.finalScore()) {
-                                    bestLive = res;
-                                }
+                                liveResults.add(res);
                             }
                         } catch (Exception ignored) {
                             // Treat timed-out probe as unreachable.
                         }
                     }
                 }
-                if (bestLive != null) {
-                    verifiedResults.add(new RankedChannel(
-                            key, bestLive.candidate.channel, bestLive.finalScore()));
+                if (!liveResults.isEmpty()) {
+                    Collections.sort(liveResults, new Comparator<ProbeResult>() {
+                        @Override
+                        public int compare(ProbeResult a, ProbeResult b) {
+                            int scoreA = a.finalScore();
+                            int scoreB = b.finalScore();
+                            return scoreB < scoreA ? -1 : (scoreB > scoreA ? 1 : 0);
+                        }
+                    });
+                    ProbeResult winner = liveResults.get(0);
+                    int backupCount = Math.min(liveResults.size() - 1, MAX_BACKUPS_PER_CHANNEL);
+                    Channel primary = winner.candidate.channel;
+                    if (backupCount > 0) {
+                        Channel[] backups = new Channel[backupCount];
+                        for (int b = 0; b < backupCount; b++) {
+                            backups[b] = liveResults.get(b + 1).candidate.channel;
+                        }
+                        primary = primary.withBackups(backups);
+                    }
+                    verifiedResults.add(new RankedChannel(key, primary, winner.finalScore()));
                 }
             }
 
@@ -277,6 +337,55 @@ final class GuangdongChannelSyncer {
         } finally {
             pool.shutdownNow();
         }
+    }
+
+    private static List<Channel> shenzhenVerifiedSeeds() {
+        List<Channel> seeds = new ArrayList<Channel>();
+        // Official SZTV direct streams (H.264 + AAC)
+        seeds.add(new Channel("深圳卫视4K", "http://livepull-tcyzb.sztv.com.cn/4KBack.m3u8", "广东"));
+        seeds.add(new Channel("深圳直播（第一现场）", "https://livepull-tcyzb.sztv.com.cn/live/YSZ_regularlive.m3u8", "广东"));
+        // Shenzhen Urban (深圳都市频道) - 3 independent Mainland routes
+        seeds.add(new Channel("深圳都市频道", "http://xhyx.gz.cn:1698/hls/69/index.m3u8", "广东"));
+        seeds.add(new Channel("深圳都市频道", "http://183.11.239.36:808/hls/140/index.m3u8", "广东"));
+        seeds.add(new Channel("深圳都市频道", "http://120.237.39.10:9901/tsfile/live/1042_1.m3u8?key=txiptv&playlive=1&down=1", "广东"));
+        // Shenzhen Drama (深圳电视剧频道) - 2 independent Mainland routes
+        seeds.add(new Channel("深圳电视剧频道", "http://xhyx.gz.cn:1698/hls/68/index.m3u8", "广东"));
+        seeds.add(new Channel("深圳电视剧频道", "http://183.11.239.36:808/hls/141/index.m3u8", "广东"));
+        // Shenzhen Kids (深圳少儿频道) - 4 independent routes (H.264 + AAC preferred)
+        seeds.add(new Channel("深圳少儿频道", "http://173.208.212.130:8181/720p/gdszse.m3u8", "广东"));
+        seeds.add(new Channel("深圳少儿频道", "http://198.204.228.26/live/gdszse.m3u8", "广东"));
+        seeds.add(new Channel("深圳少儿频道", "http://38.75.136.137:98/gslb/dsdqbv/gdszse.m3u8?auth=test20251009", "广东"));
+        seeds.add(new Channel("深圳少儿频道", "http://183.11.239.36:808/hls/157/index.m3u8", "广东"));
+        // Shenzhen Finance & Life (深圳财经生活) - kept if upstream stream remains active
+        seeds.add(new Channel("深圳财经生活", "http://116.77.33.98:44330/tsfile/live/1003_1.m3u8?key=txiptv&playlive=0&authid=0", "广东"));
+        return seeds;
+    }
+
+    private static List<Channel> loadGuangdongMirrors(String[] mirrors) {
+        for (String mirror : mirrors) {
+            try {
+                List<Channel> loaded = M3uLoader.loadGuangdongOnly(mirror);
+                if (loaded != null && !loaded.isEmpty()) {
+                    return loaded;
+                }
+            } catch (Exception ignored) {
+                // Try next mirror.
+            }
+        }
+        return null;
+    }
+
+    private static Channel attachStaticBackups(List<Candidate> candidates) {
+        Channel primary = candidates.get(0).channel;
+        int backupCount = Math.min(candidates.size() - 1, MAX_BACKUPS_PER_CHANNEL);
+        if (backupCount <= 0) {
+            return primary;
+        }
+        Channel[] backups = new Channel[backupCount];
+        for (int i = 0; i < backupCount; i++) {
+            backups[i] = candidates.get(i + 1).channel;
+        }
+        return primary.withBackups(backups);
     }
 
     private static void collectGuangdongCandidates(List<Channel> channels,
@@ -314,26 +423,26 @@ final class GuangdongChannelSyncer {
         }
         String url = channel.url != null ? channel.url : "";
         String lowerUrl = url.toLowerCase(Locale.US);
-        String upperName = channel.name != null ? channel.name.toUpperCase(Locale.US) : "";
 
         int score;
         if (lowerUrl.startsWith("http://[") || lowerUrl.startsWith("https://[")) {
             score = 20;
         } else if (lowerUrl.contains("/tsfile/live/")) {
-            score = 25;
+            score = 35;
         } else if (NUMERIC_IPV4_HOST_PATTERN.matcher(lowerUrl).find()) {
-            score = 45;
+            score = 52;
         } else if (lowerUrl.contains("miguvideo.com")
-                || lowerUrl.contains("gitv.tv")
                 || lowerUrl.contains("sztv.com.cn")
+                || lowerUrl.contains("gitv.tv")
                 || lowerUrl.contains("gztv.com")
                 || lowerUrl.contains("sun0769.com")
                 || lowerUrl.contains("ysp.cctv.cn")
                 || lowerUrl.contains("cmsrict.com")
+                || lowerUrl.contains("xhyx.gz.cn")
                 || lowerUrl.contains("cztv.com")) {
-            score = 85;
+            score = 88;
         } else {
-            score = 65;
+            score = 68;
         }
 
         if (lowerUrl.startsWith("https://")) {
@@ -343,21 +452,115 @@ final class GuangdongChannelSyncer {
             score += 5;
         }
         if (lowerUrl.contains("gslbmgsplive.miguvideo.com")) {
-            // Unencrypted Migu GSLB often expires or returns HTTP 661.
             score -= 20;
         }
-        // Slight preference for universal H.264 1080p over HEVC 4K on Android 4.0-15 native VideoView
-        // when both are live Mainland domain CDNs.
-        if (upperName.contains("4K") && lowerUrl.contains("4kback")) {
-            score -= 4;
-        }
-        int sourceBonus = Math.max(0, 7 - sourceIndex);
+        int sourceBonus = Math.max(0, 8 - sourceIndex);
         return score + sourceBonus;
     }
 
     private static ProbeResult probeCandidate(Candidate candidate) {
         long start = System.currentTimeMillis();
-        String currentUrl = candidate.channel.url;
+        String ua = (candidate.channel.userAgent != null
+                && candidate.channel.userAgent.length() > 0)
+                ? candidate.channel.userAgent
+                : MiguLiveLoader.ANDROID_USER_AGENT;
+        String referer = candidate.channel.referer;
+
+        FetchSample playlist = fetchSample(candidate.channel.url, ua, referer, 4096);
+        int latencyMs = (int) Math.max(1L, System.currentTimeMillis() - start);
+        if (playlist == null || playlist.data.length == 0) {
+            return new ProbeResult(candidate, false, false, latencyMs);
+        }
+        if (playlist.lowerContentType.contains("text/html")) {
+            return new ProbeResult(candidate, false, false, latencyMs);
+        }
+
+        String text;
+        try {
+            text = new String(playlist.data, "UTF-8");
+        } catch (Exception ignored) {
+            return new ProbeResult(candidate, false, false, latencyMs);
+        }
+
+        if (text.contains("#EXTM3U")) {
+            String firstMediaUrl = extractFirstMediaUrl(playlist.finalUrl, text);
+            if (firstMediaUrl == null) {
+                return new ProbeResult(candidate, false, false, latencyMs);
+            }
+            // If master playlist points to a sub-playlist, resolve one level down.
+            if (firstMediaUrl.toLowerCase(Locale.US).contains(".m3u8")) {
+                FetchSample sub = fetchSample(firstMediaUrl, ua, referer, 4096);
+                if (sub == null || sub.data.length == 0) {
+                    return new ProbeResult(candidate, false, false, latencyMs);
+                }
+                try {
+                    String subText = new String(sub.data, "UTF-8");
+                    if (!subText.contains("#EXTM3U")) {
+                        return new ProbeResult(candidate, false, false, latencyMs);
+                    }
+                    String subSeg = extractFirstMediaUrl(sub.finalUrl, subText);
+                    if (subSeg == null) {
+                        return new ProbeResult(candidate, false, false, latencyMs);
+                    }
+                    firstMediaUrl = subSeg;
+                } catch (Exception ignored) {
+                    return new ProbeResult(candidate, false, false, latencyMs);
+                }
+            }
+
+            // Verify the actual media segment is real MPEG-TS / video data (rejects fake 300B error segments).
+            FetchSample segment = fetchSample(firstMediaUrl, ua, referer, 8192);
+            int totalLatency = (int) Math.max(1L, System.currentTimeMillis() - start);
+            if (segment == null || segment.data.length < MIN_TS_SEGMENT_BYTES) {
+                return new ProbeResult(candidate, false, false, totalLatency);
+            }
+            if (segment.lowerContentType.contains("text/html")) {
+                return new ProbeResult(candidate, false, false, totalLatency);
+            }
+            return new ProbeResult(candidate, true, true, totalLatency);
+        }
+
+        boolean isMedia = playlist.lowerContentType.contains("mpegurl")
+                || playlist.lowerContentType.contains("video/")
+                || playlist.lowerContentType.contains("mp2t")
+                || playlist.lowerContentType.contains("octet-stream");
+        if (!isMedia || playlist.data.length < MIN_TS_SEGMENT_BYTES) {
+            return new ProbeResult(candidate, false, false, latencyMs);
+        }
+        return new ProbeResult(candidate, true, false, latencyMs);
+    }
+
+    private static String extractFirstMediaUrl(String baseUrl, String m3uText) {
+        String[] lines = m3uText.split("\n");
+        for (String rawLine : lines) {
+            String line = rawLine.trim();
+            if (line.length() == 0 || line.startsWith("#")) {
+                continue;
+            }
+            try {
+                return new URL(new URL(baseUrl), line).toString();
+            } catch (Exception ignored) {
+                return null;
+            }
+        }
+        return null;
+    }
+
+    private static final class FetchSample {
+        final String finalUrl;
+        final String lowerContentType;
+        final byte[] data;
+
+        FetchSample(String finalUrl, String lowerContentType, byte[] data) {
+            this.finalUrl = finalUrl;
+            this.lowerContentType = lowerContentType;
+            this.data = data;
+        }
+    }
+
+    private static FetchSample fetchSample(String initialUrl, String userAgent,
+                                           String referer, int maxBytes) {
+        String currentUrl = initialUrl;
         for (int redirect = 0; redirect <= MAX_PROBE_REDIRECTS; redirect++) {
             HttpURLConnection connection = null;
             InputStream input = null;
@@ -366,55 +569,40 @@ final class GuangdongChannelSyncer {
                 connection.setConnectTimeout(PROBE_CONNECT_TIMEOUT_MS);
                 connection.setReadTimeout(PROBE_READ_TIMEOUT_MS);
                 connection.setInstanceFollowRedirects(false);
-                connection.setRequestProperty("Range", "bytes=0-1023");
-                String ua = (candidate.channel.userAgent != null
-                        && candidate.channel.userAgent.length() > 0)
-                        ? candidate.channel.userAgent
-                        : MiguLiveLoader.ANDROID_USER_AGENT;
-                connection.setRequestProperty("User-Agent", ua);
-                if (candidate.channel.referer != null && candidate.channel.referer.length() > 0) {
-                    connection.setRequestProperty("Referer", candidate.channel.referer);
+                connection.setRequestProperty("Range", "bytes=0-" + (maxBytes - 1));
+                connection.setRequestProperty("User-Agent", userAgent);
+                if (referer != null && referer.length() > 0) {
+                    connection.setRequestProperty("Referer", referer);
                 }
 
                 int code = connection.getResponseCode();
                 if (code >= 300 && code < 400) {
                     String location = connection.getHeaderField("Location");
                     if (location == null || location.length() == 0) {
-                        return new ProbeResult(candidate, false, false, PROBE_CONNECT_TIMEOUT_MS);
+                        return null;
                     }
                     currentUrl = new URL(new URL(currentUrl), location).toString();
                     continue;
                 }
                 if (code < 200 || code >= 300) {
-                    return new ProbeResult(candidate, false, false, PROBE_CONNECT_TIMEOUT_MS);
+                    return null;
                 }
 
                 String contentType = connection.getContentType();
                 String lowerType = contentType != null ? contentType.toLowerCase(Locale.US) : "";
-                if (lowerType.contains("text/html")) {
-                    return new ProbeResult(candidate, false, false, PROBE_CONNECT_TIMEOUT_MS);
-                }
-
                 input = connection.getInputStream();
-                byte[] buffer = new byte[256];
-                int read = input.read(buffer);
-                int latencyMs = (int) Math.max(1L, System.currentTimeMillis() - start);
-                if (read <= 0) {
-                    return new ProbeResult(candidate, false, false, latencyMs);
+                ByteArrayOutputStream buffer = new ByteArrayOutputStream(Math.min(maxBytes, 4096));
+                byte[] chunk = new byte[1024];
+                int total = 0;
+                int read;
+                while (total < maxBytes
+                        && (read = input.read(chunk, 0, Math.min(chunk.length, maxBytes - total))) != -1) {
+                    buffer.write(chunk, 0, read);
+                    total += read;
                 }
-
-                String head = new String(buffer, 0, read, "UTF-8");
-                boolean isM3u8 = head.contains("#EXTM3U");
-                boolean isMedia = lowerType.contains("mpegurl")
-                        || lowerType.contains("video/")
-                        || lowerType.contains("mp2t")
-                        || lowerType.contains("octet-stream");
-                if (!isM3u8 && !isMedia) {
-                    return new ProbeResult(candidate, false, false, latencyMs);
-                }
-                return new ProbeResult(candidate, true, isM3u8, latencyMs);
+                return new FetchSample(currentUrl, lowerType, buffer.toByteArray());
             } catch (Exception ignored) {
-                return new ProbeResult(candidate, false, false, PROBE_CONNECT_TIMEOUT_MS);
+                return null;
             } finally {
                 if (input != null) {
                     try {
@@ -427,6 +615,6 @@ final class GuangdongChannelSyncer {
                 }
             }
         }
-        return new ProbeResult(candidate, false, false, PROBE_CONNECT_TIMEOUT_MS);
+        return null;
     }
 }
