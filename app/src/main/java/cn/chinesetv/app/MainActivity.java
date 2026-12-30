@@ -10,6 +10,7 @@ import android.os.AsyncTask;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
 import android.text.Editable;
 import android.text.TextWatcher;
 import android.util.DisplayMetrics;
@@ -44,6 +45,7 @@ public final class MainActivity extends Activity {
     private static final int REQUEST_SETTINGS = 1001;
     private static final long OVERLAY_AUTO_HIDE_MS = 5000L;
     private static final long MENU_LONG_PRESS_MS = 550L;
+    private static final long TRIPLE_TAP_INTERVAL_MS = 380L;
     private static final long VIDEO_CHECK_DELAY_MS = 2500L;
 
     private final List<Channel> allChannels = new ArrayList<Channel>();
@@ -126,6 +128,9 @@ public final class MainActivity extends Activity {
     private int guangdongSyncGeneration;
     private int playGeneration;
     private int activeBackupIndex;
+    private int lastListDpadKey;
+    private int listDpadTapCount;
+    private long lastListDpadTapTimeMs;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -323,6 +328,7 @@ public final class MainActivity extends Activity {
     }
 
     private void selectCategory(int category) {
+        resetListTripleTap();
         if (category < 0 || category >= ChannelCategory.COUNT) {
             category = ChannelCategory.ALL;
         }
@@ -1013,6 +1019,7 @@ public final class MainActivity extends Activity {
     }
 
     private void showChannelPanel(boolean show) {
+        resetListTripleTap();
         if (show) {
             quickBar.setVisibility(View.GONE);
             channelPanel.setVisibility(View.VISIBLE);
@@ -1058,6 +1065,7 @@ public final class MainActivity extends Activity {
     }
 
     private void hideAllOverlays() {
+        resetListTripleTap();
         channelPanel.setVisibility(View.GONE);
         quickBar.setVisibility(View.GONE);
         infoBar.setVisibility(View.GONE);
@@ -1081,6 +1089,12 @@ public final class MainActivity extends Activity {
 
     private void cancelAutoHideTimer() {
         uiHandler.removeCallbacks(hideAllOverlaysRunnable);
+    }
+
+    private void resetListTripleTap() {
+        lastListDpadKey = 0;
+        listDpadTapCount = 0;
+        lastListDpadTapTimeMs = 0L;
     }
 
     private void hideSoftKeyboard() {
@@ -1164,8 +1178,34 @@ public final class MainActivity extends Activity {
         }
 
         if (channelPanel.getVisibility() == View.VISIBLE) {
+            View focused = getCurrentFocus();
+            if (keyCode == KeyEvent.KEYCODE_DPAD_UP || keyCode == KeyEvent.KEYCODE_DPAD_DOWN) {
+                if (focused == channelList && !visibleChannels.isEmpty()) {
+                    long now = SystemClock.uptimeMillis();
+                    if (keyCode == lastListDpadKey
+                            && now - lastListDpadTapTimeMs <= TRIPLE_TAP_INTERVAL_MS) {
+                        listDpadTapCount++;
+                    } else {
+                        lastListDpadKey = keyCode;
+                        listDpadTapCount = 1;
+                    }
+                    lastListDpadTapTimeMs = now;
+                    if (listDpadTapCount >= 3) {
+                        resetListTripleTap();
+                        int targetPosition = (keyCode == KeyEvent.KEYCODE_DPAD_UP)
+                                ? 0
+                                : visibleChannels.size() - 1;
+                        channelList.setSelection(targetPosition);
+                        channelList.requestFocus();
+                        return true;
+                    }
+                } else {
+                    resetListTripleTap();
+                }
+                return super.dispatchKeyEvent(event);
+            }
+            resetListTripleTap();
             if (keyCode == KeyEvent.KEYCODE_DPAD_LEFT || keyCode == KeyEvent.KEYCODE_DPAD_RIGHT) {
-                View focused = getCurrentFocus();
                 if (focused != searchView
                         && focused != displayModeButton
                         && focused != retryButton) {
