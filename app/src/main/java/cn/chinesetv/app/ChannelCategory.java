@@ -99,7 +99,9 @@ final class ChannelCategory {
         String cleanName = stripBracketTags(name);
         return cleanName.contains("深圳都市")
                 || cleanName.contains("深圳电视剧")
-                || cleanName.contains("深圳移动");
+                || cleanName.contains("深圳移动")
+                || cleanName.contains("深圳国际")
+                || cleanName.contains("深圳國際");
     }
 
     static boolean isShenzhen(Channel channel) {
